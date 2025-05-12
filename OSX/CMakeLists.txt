@@ -50,7 +50,7 @@ foreach(def ${DirDefs})
 	set(EXP_IN_FLAGS "${EXP_IN_FLAGS} -D${def}")
 endforeach()
 foreach(dir ${InclDirs})
-	set(EXP_IN_FLAGS "${EXP_IN_FLAGS} -I${dir}")
+	set(EXP_IN_FLAGS "${EXP_IN_FLAGS} -I\"${dir}\"")
 endforeach()
 
 set(EXP_IN_FLAGS "${EXP_IN_FLAGS} ${CMAKE_C_FLAGS}")
@@ -319,13 +319,13 @@ foreach (arch IN LISTS DARLING_ARCHS)
 	)
 
 	target_link_options(Security_${arch}_firstpass PRIVATE
-		-Wl,-exported_symbols_list,${CMAKE_CURRENT_BINARY_DIR}/Security.${arch}.exp
+		-Wl,-exported_symbols_list,\"${CMAKE_CURRENT_BINARY_DIR}\"/Security.${arch}.exp
 	)
 
 	target_link_options(Security_${arch} PRIVATE
 		-Wl,-dead_strip
-		-Wl,-exported_symbols_list,${CMAKE_CURRENT_BINARY_DIR}/Security.${arch}.exp
-		-Wl,-upward_library,$<TARGET_FILE_DIR:Foundation>/./$<TARGET_FILE_NAME:Foundation>
+		-Wl,-exported_symbols_list,\"${CMAKE_CURRENT_BINARY_DIR}\"/Security.${arch}.exp
+		-Wl,-upward_library,\"$<TARGET_FILE_DIR:Foundation>\"/./$<TARGET_FILE_NAME:Foundation>
 	)
 endforeach ()
 
