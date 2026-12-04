@@ -177,7 +177,12 @@ typedef struct {
 } AuthorizationItemSet;
 
 
+#if defined(__clang__)
 static const size_t kAuthorizationExternalFormLength = 32;
+#else
+/* a const variable is not a constant expression in C other than for clang: it is the bound of an array below */
+#define kAuthorizationExternalFormLength ((size_t)32)
+#endif
 /*!
 	@typedef AuthorizationExternalForm
 	An AuthorizationExternalForm structure can hold the externalized form of
