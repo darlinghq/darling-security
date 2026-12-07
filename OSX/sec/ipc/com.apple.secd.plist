@@ -30,6 +30,8 @@
 		<true/>
 		<key>com.apple.security.escrow-update</key>
 		<true/>
+		<key>com.apple.secd.keychain.mach</key>
+		<true/>
 	</dict>
 	<key>ProgramArguments</key>
 	<array>

@@ -347,15 +347,19 @@ set_target_properties(csparser PROPERTIES
 	SUFFIX ".bundle"
 )
 
-# The ppc slice (Mac OS X 10.5 code) has the part of the 10.5 interface that runs without the code of the other
-# slices: the Authorization API, answered in the process
+# The ppc slice (Mac OS X 10.5 code) has the part of the 10.5 interface that runs without the keychain code of the
+# other slices: the Authorization API, answered in the process, and searching and adding keychain items, which secd
+# does for it over a plain Mach transport (darling/src/keychain-mach)
 if (DARLING_PPC)
 	set(cf_ppc_mirror_dir "${CMAKE_BINARY_DIR}/src/external/corefoundation/ppc-mirror")
 	darling_ppc_library(Security
 		SOURCES
 			../darling/src/ppc/AuthorizationInProcess.c
+			../darling/src/ppc/SecKeychainMachClient.c
+			../darling/src/keychain-mach/SecKeychainMach.c
 		COMPILE_DEPENDS "${cf_ppc_mirror_dir}/corefoundation.stamp"
 		INCLUDE_DIRECTORIES
+			"${CMAKE_CURRENT_SOURCE_DIR}/../darling/src/keychain-mach"
 			"${cf_ppc_mirror_dir}/corefoundation" "${cf_ppc_mirror_dir}/corefoundation/include"
 		OUTPUT_NAME Security
 		INSTALL_NAME /System/Library/Frameworks/Security.framework/Versions/A/Security

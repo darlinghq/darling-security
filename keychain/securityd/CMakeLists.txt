@@ -11,7 +11,10 @@ add_darling_executable(secd
 	../../OSX/sec/ipc/server_security_helpers.m
 	../../OSX/sec/ipc/server_xpc.m
 	../../OSX/sec/ipc/server_endpoint.m
+	../../darling/src/keychain-mach/SecKeychainMach.c
+	../../darling/src/keychain-mach/SecKeychainMachService.c
 )
+target_include_directories(secd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../darling/src/keychain-mach)
 target_compile_definitions(secd PRIVATE
 	SECITEM_SHIM_OSX=1
 	SEC_IOS_ON_OSX=1
