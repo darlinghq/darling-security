@@ -123,6 +123,7 @@
 
 #ifdef DARLING
 #include <sys/stat.h>
+#include "SecKeychainMachService.h"
 #endif
 
 static void refresh_prng(void)
@@ -1722,6 +1723,11 @@ int main(int argc, char *argv[])
 	// <rdar://problem/22425706> 13B104+Roots:Device never moved past spinner after using approval to ENABLE icdp
 #if TARGET_OS_IPHONE && !TARGET_OS_SIMULATOR && !TARGET_OS_BRIDGE
 	securityd_soscc_lock_hack();
+#endif
+
+#ifdef DARLING
+    // the keychain requests of clients without XPC (the ppc slice of Security)
+    SecKeychainMachServiceStart();
 #endif
 
     CFRunLoopRun();
