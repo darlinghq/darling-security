@@ -303,28 +303,40 @@ errOut:
 
 /*
  * Calculate the MAC for a PFX. Caller is either going compare
- * the result against an existing PFX's MAC or drop the result into 
+ * the result against an existing PFX's MAC or drop the result into
  * a newly created PFX.
  */
 CSSM_RETURN p12GenMac(
 	CSSM_CSP_HANDLE		cspHand,
-	const CSSM_DATA		&ptext,	// e.g., NSS_P12_DecodedPFX.derAuthSaafe
-	CSSM_ALGORITHMS		alg,	// better be SHA1!
+	const CSSM_DATA		&ptext,	// e.g., NSS_P12_DecodedPFX.derAuthSafe
+	CSSM_ALGORITHMS		alg,	// SHA1, SHA224, SHA256, SHA384, SHA512
 	unsigned			iterCount,
 	const CSSM_DATA		&salt,
 	/* exactly one of the following two must be valid */
 	const CSSM_DATA		*pwd,		// unicode external representation
 	const CSSM_KEY		*passKey,
 	SecNssCoder			&coder,		// for mallocing macData
-	CSSM_DATA			&macData)	// RETURNED 
+	CSSM_DATA			&macData)	// RETURNED
 {
 	CSSM_RETURN crtn;
 	CSSM_CC_HANDLE ccHand = 0;
-	
+
 	/* P12 style key derivation */
 	unsigned keySizeInBits;
-	CSSM_ALGORITHMS hmacAlg;
+	CSSM_ALGORITHMS hmacAlg = alg;
 	switch(alg) {
+		case CSSM_ALGID_SHA512:
+			keySizeInBits = 512;
+			break;
+		case CSSM_ALGID_SHA384:
+			keySizeInBits = 384;
+			break;
+		case CSSM_ALGID_SHA256:
+			keySizeInBits = 256;
+			break;
+		case CSSM_ALGID_SHA224:
+			keySizeInBits = 224;
+			break;
 		case CSSM_ALGID_SHA1:
 			keySizeInBits = 160;
 			hmacAlg = CSSM_ALGID_SHA1HMAC;
@@ -342,20 +354,23 @@ CSSM_RETURN p12GenMac(
 	crtn = p12KeyGen(cspHand, macKey, false, hmacAlg, alg,
 		keySizeInBits, iterCount, salt, pwd, passKey, iv);
 	if(crtn) {
+		p12EventLog("p12GenMac: p12KeyGen error %ld", (long)crtn);
 		return crtn;
-	}	
+	}
 	/* subsequent errors to errOut: */
 
 	/* prealloc the mac data */
 	coder.allocItem(macData, keySizeInBits / 8);
 	crtn = CSSM_CSP_CreateMacContext(cspHand, hmacAlg, &macKey, &ccHand);
 	if(crtn) {
+		p12EventLog("p12GenMac: CreateMacContext error %ld", (long)crtn);
 		cuPrintError("CSSM_CSP_CreateMacContext", crtn);
 		goto errOut;
 	}
-	
-	crtn = CSSM_GenerateMac (ccHand, &ptext, 1, &macData);
+
+	crtn = CSSM_GenerateMac(ccHand, &ptext, 1, &macData);
 	if(crtn) {
+		p12EventLog("p12GenMac: GenerateMac error %ld", (long)crtn);
 		cuPrintError("CSSM_GenerateMac", crtn);
 	}
 errOut:
@@ -363,6 +378,9 @@ errOut:
 		CSSM_DeleteContext(ccHand);
 	}
 	CSSM_FreeKey(cspHand, NULL, &macKey, CSSM_FALSE);
+	if(!crtn) {
+		p12EventLog("p12GenMac: SUCCESS (macData.Length=%lu)", (long)macData.Length);
+	}
 	return crtn;
 }
 
