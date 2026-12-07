@@ -128,7 +128,7 @@ static const char *tagTypeString(
 		case BER_TAG_GENERALIZED_TIME:
 			return "BER_TAG_GENERALIZED_TIME";
 		default:
-			sprintf(unknownType, "Other type (0x%x)", tagType);
+			snprintf(unknownType, sizeof(unknownType), "Other type (0x%x)", tagType);
 			return unknownType;
 	}
 }
