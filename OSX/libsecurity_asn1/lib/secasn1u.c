@@ -48,10 +48,10 @@
  * entire encoding); everything else takes one plus the number of bytes
  * in the length.
  */
-int
+unsigned long
 SEC_ASN1LengthLength (unsigned long len)
 {
-    int lenlen = 1;
+    unsigned long lenlen = 1;
 
     if (len > 0x7f) {
 	do {
