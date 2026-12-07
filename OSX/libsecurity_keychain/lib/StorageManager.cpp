@@ -2517,8 +2517,11 @@ static void restrictKeychainFile(const string &path)
 // who sets a password on the login keychain keeps it locked; it then has to
 // be unlocked explicitly (for example with "security unlock-keychain").
 //
-// Nothing is done for root, setuid/setgid processes, sandboxed applications,
-// processes in the system preference domain, or without an absolute HOME.
+// Nothing is done for setuid/setgid processes, sandboxed applications,
+// processes in the system preference domain (the root session), or when the
+// home directory is not an absolute path. A rootless Darling prefix runs the
+// user's guest processes with euid 0, so euid 0 alone is not a reason to skip:
+// the preference domain already tells a root session from a user's.
 // Existing keychain files are never replaced or moved, except an empty
 // (zero-length) login.keychain-db, which can only be left behind by a process
 // that died while creating it and holds no data.
@@ -2536,11 +2539,12 @@ StorageManager::sessionLoginOnFirstUse()
 		return;
 
 	uid_t uid = geteuid();
-	if (uid == 0 || issetugid())
+	if (issetugid())
 		return;
 
+	// An unset HOME falls back to the passwd entry, as the keychain paths do.
 	const char *home = getenv("HOME");
-	if (!home || home[0] != '/')
+	if (home && home[0] != '/')
 		return;
 
 	try {
