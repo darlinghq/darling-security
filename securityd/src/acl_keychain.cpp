@@ -90,7 +90,13 @@ bool KeychainPromptAclSubject::validates(const AclValidationContext &ctx) const
     // (so that tests can disable prompts but still detect if one would have popped)
     promptsValidated++;
 
+#ifdef DARLING
+    // Answered without asking (see validateExplicitly), so it needs no credential for the user interface either: a
+    // client that turned user interaction off gets the same answer.
+    return validateExplicitly(ctx, ^{});
+#else
     return SimpleAclSubject::validates(ctx);
+#endif
 }
 
 
@@ -124,6 +130,15 @@ bool KeychainPromptAclSubject::validateExplicitly(const AclValidationContext &co
     if (SecurityServerEnvironment *env = context.environment<SecurityServerEnvironment>()) {
 		Process &process = Server::process();
 		secnotice("kcacl", "Keychain query for process %d (UID %d)", process.pid(), process.uid());
+#ifdef DARLING
+		// On macOS this asks the user whether the client may use the item (or the keychain partition). Darling has no
+		// agent to ask, and its security features are there for compatibility only: nothing is refused unless a
+		// policy asks for it. So the question is answered as a user who chooses "Allow" answers it, for every
+		// client, signed or not; the ACL itself is left as it is.
+		(void)env;
+		(void)alwaysAllow;
+		return true;
+#endif
 
 		// assemble the effective validity mode mask
 		uint32_t mode = Maker::defaultMode;

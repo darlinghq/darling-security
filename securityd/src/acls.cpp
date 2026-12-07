@@ -133,7 +133,16 @@ void SecurityServerAcl::validate(AclAuthorization auth, const AccessCredentials 
         (auth == CSSM_ACL_AUTHORIZATION_MAC)            ||
         (auth == CSSM_ACL_AUTHORIZATION_DERIVE);
 
+#ifdef DARLING
+    // The confirmation that extends the partition list is answered without asking (KeychainPromptAclSubject::
+    // validateExplicitly), so it is offered whether or not the client allows user interaction, and for every
+    // operation: nothing is refused for a partition mismatch.
+    (void)ui;
+    (void)readOperation;
+    validatePartition(env, true);
+#else
     validatePartition(env, ui && readOperation);
+#endif
 }
 
 void SecurityServerAcl::validate(AclAuthorization auth, const Context &context, Database *db)
