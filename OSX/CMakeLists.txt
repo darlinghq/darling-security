@@ -346,3 +346,25 @@ set_target_properties(csparser PROPERTIES
 	PREFIX ""
 	SUFFIX ".bundle"
 )
+
+# The ppc slice (Mac OS X 10.5 code) has the part of the 10.5 interface that runs without the code of the other
+# slices: the Authorization API, answered in the process
+if (DARLING_PPC)
+	set(cf_ppc_mirror_dir "${CMAKE_BINARY_DIR}/src/external/corefoundation/ppc-mirror")
+	darling_ppc_library(Security
+		SOURCES
+			../darling/src/ppc/AuthorizationInProcess.c
+		COMPILE_DEPENDS "${cf_ppc_mirror_dir}/corefoundation.stamp"
+		INCLUDE_DIRECTORIES
+			"${cf_ppc_mirror_dir}/corefoundation" "${cf_ppc_mirror_dir}/corefoundation/include"
+		OUTPUT_NAME Security
+		INSTALL_NAME /System/Library/Frameworks/Security.framework/Versions/A/Security
+		COMPATIBILITY_VERSION 1.0.0
+		CURRENT_VERSION 59306.61.1
+		LIBRARIES system CoreFoundation
+		STATIC_LIBGCC)
+	add_dependencies(Security_ppc cf_ppc_mirror)
+	# the ppc slice goes into the framework's fat file once the other slices have been joined
+	darling_ppc_merge(Security Security)
+	add_dependencies(Security_ppc_merge Security_lipo)
+endif ()
