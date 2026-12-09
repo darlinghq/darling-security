@@ -174,6 +174,7 @@ void WithPathInPrivateUserTrustdDirectory(CFStringRef fileName, void(^operation)
     WithPathInDirectory(SecCopyURLForFileInPrivateUserTrustdDirectory(fileName), operation);
 }
 
+#ifndef DARLING
 static BOOL needToFixFilePermissions(void) {
     __block BOOL result = NO;
 #if TARGET_OS_SIMULATOR
@@ -241,9 +242,14 @@ static NSXPCConnection* getConnection()
     [connection resume];
     return connection;
 }
+#endif // !DARLING
 
 void FixTrustdFilePermissions(void)
 {
+#ifdef DARLING
+    secinfo("helper", "skipping trustdFileHelper call on Darling.");
+    return;
+#else
 #if TARGET_OS_OSX
     const NSString *processName = @"trustdFileHelper";
 #else
@@ -278,6 +284,7 @@ void FixTrustdFilePermissions(void)
             secerror("failed to fix files; caught exception: %@", anException);
         }
     }
+#endif // DARLING
 }
 
 bool TrustdChangeFileProtectionToClassD(const char *filename, CFErrorRef *error) {
