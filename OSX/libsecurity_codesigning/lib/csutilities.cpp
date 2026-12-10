@@ -25,6 +25,7 @@
 // csutilities - miscellaneous utilities for the code signing implementation
 //
 
+#include <utility>
 #include "csutilities.h"
 #include <libDER/DER_Encode.h>
 #include <libDER/DER_Keys.h>
@@ -316,7 +317,7 @@ bool LimitedAsync::perform(Dispatch::Group &groupRef, void (^block)()) {
 
 		groupRef.enqueue(defaultQueue, ^{
 			// Hold the semaphore count until the worker is done validating.
-			Dispatch::SemaphoreWait innerWait(wait);
+			Dispatch::SemaphoreWait innerWait(std::move(wait));
 			block();
 		});
 		return true;

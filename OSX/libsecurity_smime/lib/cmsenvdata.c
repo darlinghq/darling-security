@@ -49,6 +49,7 @@
 #include <security_asn1/secasn1.h>
 #include <security_asn1/secerr.h>
 #include <Security/SecKeyPriv.h>
+#include <utilities/SecCFRelease.h>
 
 /*
  * SecCmsEnvelopedDataCreate - create an enveloped data message
@@ -180,82 +181,89 @@ SecCmsEnvelopedDataEncodeBeforeStart(SecCmsEnvelopedDataRef envd)
 
     recipientinfos = envd->recipientInfos;
     if (recipientinfos == NULL) {
-	PORT_SetError(SEC_ERROR_BAD_DATA);
+        PORT_SetError(SEC_ERROR_BAD_DATA);
 #if 0
 	PORT_SetErrorString("Cannot find recipientinfos to encode.");
 #endif
-	goto loser;
+        goto loser;
     }
 
     version = SEC_CMS_ENVELOPED_DATA_VERSION_REG;
     if (envd->originatorInfo != NULL || envd->unprotectedAttr != NULL) {
-	version = SEC_CMS_ENVELOPED_DATA_VERSION_ADV;
+        version = SEC_CMS_ENVELOPED_DATA_VERSION_ADV;
     } else {
-	for (i = 0; recipientinfos[i] != NULL; i++) {
-	    if (SecCmsRecipientInfoGetVersion(recipientinfos[i]) != 0) {
-		version = SEC_CMS_ENVELOPED_DATA_VERSION_ADV;
-		break;
-	    }
-	}
+        for (i = 0; recipientinfos[i] != NULL; i++) {
+            if (SecCmsRecipientInfoGetVersion(recipientinfos[i]) != 0) {
+                version = SEC_CMS_ENVELOPED_DATA_VERSION_ADV;
+                break;
+            }
+        }
     }
     dummy = SEC_ASN1EncodeInteger(poolp, &(envd->version), version);
-    if (dummy == NULL)
-	goto loser;
+    if (dummy == NULL) {
+        goto loser;
+    }
 
     /* now we need to have a proper content encryption algorithm
      * on the SMIME level, we would figure one out by looking at SMIME capabilities
      * we cannot do that on our level, so if none is set already, we'll just go
      * with one of the mandatory algorithms (3DES) */
     if ((bulkalgtag = SecCmsContentInfoGetContentEncAlgTag(cinfo)) == SEC_OID_UNKNOWN) {
-	rv = SecCmsContentInfoSetContentEncAlg((SecArenaPoolRef)poolp, cinfo, SEC_OID_DES_EDE3_CBC, NULL, 168);
-	if (rv != SECSuccess)
-	    goto loser;
-	bulkalgtag = SEC_OID_DES_EDE3_CBC;
+        rv = SecCmsContentInfoSetContentEncAlg(
+            (SecArenaPoolRef)poolp, cinfo, SEC_OID_DES_EDE3_CBC, NULL, 168);
+        if (rv != SECSuccess) {
+            goto loser;
+        }
+        bulkalgtag = SEC_OID_DES_EDE3_CBC;
     }
 
     algorithm = SECOID_FindyCssmAlgorithmByTag(bulkalgtag);
-    if (!algorithm)
-	goto loser;
-    rv = SecKeyGenerate(NULL,	/* keychainRef */
-		algorithm,
-		SecCmsContentInfoGetBulkKeySize(cinfo),
-		0,		/* contextHandle */
-		CSSM_KEYUSE_ENCRYPT | CSSM_KEYUSE_DECRYPT,
-		CSSM_KEYATTR_EXTRACTABLE,
-		NULL,		/* initialAccess */
-		&bulkkey);
-    if (rv)
-	goto loser;
+    if (!algorithm  || SecCmsContentInfoGetBulkKeySize(cinfo) < 0) {
+        goto loser;
+    }
+    rv = SecKeyGenerate(NULL, /* keychainRef */
+                        algorithm,
+                        (uint32_t)SecCmsContentInfoGetBulkKeySize(cinfo),
+                        0, /* contextHandle */
+                        CSSM_KEYUSE_ENCRYPT | CSSM_KEYUSE_DECRYPT,
+                        CSSM_KEYATTR_EXTRACTABLE,
+                        NULL, /* initialAccess */
+                        &bulkkey);
+    if (rv) {
+        goto loser;
+    }
 
     mark = PORT_ArenaMark(poolp);
 
     /* Encrypt the bulk key with the public key of each recipient.  */
     for (i = 0; recipientinfos[i] != NULL; i++) {
-	rv = SecCmsRecipientInfoWrapBulkKey(recipientinfos[i], bulkkey, bulkalgtag);
-	if (rv != SECSuccess)
-	    goto loser;	/* error has been set by SecCmsRecipientInfoEncryptBulkKey */
-	    		/* could be: alg not supported etc. */
+        rv = SecCmsRecipientInfoWrapBulkKey(recipientinfos[i], bulkkey, bulkalgtag);
+        if (rv != SECSuccess) {
+            goto loser; /* error has been set by SecCmsRecipientInfoEncryptBulkKey */
+                        /* could be: alg not supported etc. */
+        }
     }
 
     /* the recipientinfos are all finished. now sort them by DER for SET OF encoding */
-    rv = SecCmsArraySortByDER((void **)envd->recipientInfos, SecCmsRecipientInfoTemplate, NULL);
-    if (rv != SECSuccess)
-	goto loser;	/* error has been set by SecCmsArraySortByDER */
+    rv = SecCmsArraySortByDER((void**)envd->recipientInfos, SecCmsRecipientInfoTemplate, NULL);
+    if (rv != SECSuccess) {
+        goto loser; /* error has been set by SecCmsArraySortByDER */
+    }
 
     /* store the bulk key in the contentInfo so that the encoder can find it */
     SecCmsContentInfoSetBulkKey(cinfo, bulkkey);
 
     PORT_ArenaUnmark(poolp, mark);
 
-    CFRelease(bulkkey);
+    CFReleaseNull(bulkkey);
 
     return SECSuccess;
 
 loser:
-    if (mark != NULL)
-	PORT_ArenaRelease (poolp, mark);
-    if (bulkkey)
-	CFRelease(bulkkey);
+    if (mark != NULL) {
+        PORT_ArenaRelease(poolp, mark);
+    }
+    CFReleaseNull(bulkkey);
 
     return SECFailure;
 }
@@ -266,30 +274,33 @@ loser:
  * it is essential that this is called before the contentEncAlg is encoded, because
  * setting up the encryption may generate IVs and thus change it!
  */
-OSStatus
-SecCmsEnvelopedDataEncodeBeforeData(SecCmsEnvelopedDataRef envd)
+OSStatus SecCmsEnvelopedDataEncodeBeforeData(SecCmsEnvelopedDataRef envd)
 {
     SecCmsContentInfoRef cinfo;
     SecSymmetricKeyRef bulkkey;
-    SECAlgorithmID *algid;
+    SECAlgorithmID* algid;
 
     cinfo = &(envd->contentInfo);
 
     /* find bulkkey and algorithm - must have been set by SecCmsEnvelopedDataEncodeBeforeStart */
     bulkkey = SecCmsContentInfoGetBulkKey(cinfo);
-    if (bulkkey == NULL)
-	return SECFailure;
+    if (bulkkey == NULL) {
+        return SECFailure;
+    }
     algid = SecCmsContentInfoGetContentEncAlg(cinfo);
-    if (algid == NULL)
-	return SECFailure;
+    if (algid == NULL) {
+        CFReleaseNull(bulkkey);
+        return SECFailure;
+    }
 
     /* this may modify algid (with IVs generated in a token).
      * it is essential that algid is a pointer to the contentEncAlg data, not a
      * pointer to a copy! */
     cinfo->ciphcx = SecCmsCipherContextStartEncrypt(envd->cmsg->poolp, bulkkey, algid);
-    CFRelease(bulkkey);
-    if (cinfo->ciphcx == NULL)
-	return SECFailure;
+    CFReleaseNull(bulkkey);
+    if (cinfo->ciphcx == NULL) {
+        return SECFailure;
+    }
 
     return SECSuccess;
 }
@@ -399,30 +410,29 @@ SecCmsEnvelopedDataDecodeBeforeData(SecCmsEnvelopedDataRef envd)
      * prior to freeing it.
      */
     if (SEC_PKCS5IsAlgorithmPBEAlg(bulkalg)) {
-	SEC_PKCS5KeyAndPassword *keyPwd = (SEC_PKCS5KeyAndPassword *)bulkkey;
-	bulkkey = keyPwd->key;
+        SEC_PKCS5KeyAndPassword* keyPwd = (SEC_PKCS5KeyAndPassword*)bulkkey;
+        bulkkey = keyPwd->key;
     }
 #endif
 
     rv = SECSuccess;
 
 loser:
-    if (bulkkey)
-	CFRelease(bulkkey);
-    if (recipient_list != NULL)
-	nss_cms_recipient_list_destroy(recipient_list);
+    CFReleaseNull(bulkkey);
+    if (recipient_list != NULL) {
+        nss_cms_recipient_list_destroy(recipient_list);
+    }
     return rv;
 }
 
 /*
  * SecCmsEnvelopedDataDecodeAfterData - finish decrypting this envelopedData's content
  */
-OSStatus
-SecCmsEnvelopedDataDecodeAfterData(SecCmsEnvelopedDataRef envd)
+OSStatus SecCmsEnvelopedDataDecodeAfterData(SecCmsEnvelopedDataRef envd)
 {
     if (envd && envd->contentInfo.ciphcx) {
-	SecCmsCipherContextDestroy(envd->contentInfo.ciphcx);
-	envd->contentInfo.ciphcx = NULL;
+        SecCmsCipherContextDestroy(envd->contentInfo.ciphcx);
+        envd->contentInfo.ciphcx = NULL;
     }
 
     return SECSuccess;

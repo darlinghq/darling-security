@@ -55,11 +55,12 @@
  *
  * This allocates space for the array of pointers
  */
-void **
-SecCmsArrayAlloc(PRArenaPool *poolp, int n)
+void** SecCmsArrayAlloc(PRArenaPool* poolp, int n)
 {
-    if (n>=(int)(INT_MAX/sizeof(void *))) {return (void **)NULL;} // Prevent under-allocation due to integer overflow
-    return (void **)PORT_ArenaZAlloc(poolp, n * sizeof(void *));
+    if (n < 0 || n >= (int)(INT_MAX / sizeof(void*))) {
+        return (void**)NULL;
+    }  // Prevent under-allocation due to integer overflow
+    return (void**)PORT_ArenaZAlloc(poolp, (size_t)n * sizeof(void*));
 }
 
 /*
@@ -67,39 +68,37 @@ SecCmsArrayAlloc(PRArenaPool *poolp, int n)
  *
  * The array of pointers is either created (if array was empty before) or grown.
  */
-OSStatus
-SecCmsArrayAdd(PRArenaPool *poolp, void ***array, void *obj)
+OSStatus SecCmsArrayAdd(PRArenaPool* poolp, void*** array, void* obj)
 {
-    void **p;
-    int n;
-    void **dest;
+    void** p;
+    unsigned int n;
+    void** dest;
 
     PORT_Assert(array != NULL);
     if (array == NULL)
-	return SECFailure;
+        return SECFailure;
 
     if (*array == NULL) {
-	dest = (void **)PORT_ArenaAlloc(poolp, 2 * sizeof(void *));
-	n = 0;
+        dest = (void**)PORT_ArenaAlloc(poolp, 2 * sizeof(void*));
+        n = 0;
     } else {
-	n = 0; p = *array;
-	while (*p++)
-	    n++;
-	if (n>=(int)((INT_MAX/sizeof(void *))-2)) {
-		// Prevent under-allocation due to integer overflow
-		return SECFailure;
-	}
-	dest = (void **)PORT_ArenaGrow (poolp, 
-			      *array,
-			      (n + 1) * sizeof(void *),
-			      (n + 2) * sizeof(void *));
+        n = 0;
+        p = *array;
+        while (*p++) {
+            n++;
+        }
+        if (n >= (int)((INT_MAX / sizeof(void*)) - 2)) {
+            // Prevent under-allocation due to integer overflow
+            return SECFailure;
+        }
+        dest = (void**)PORT_ArenaGrow(poolp, *array, (n + 1) * sizeof(void*), (n + 2) * sizeof(void*));
     }
 
     if (dest == NULL)
-	return SECFailure;
+        return SECFailure;
 
     dest[n] = obj;
-    dest[n+1] = NULL;
+    dest[n + 1] = NULL;
     *array = dest;
     return SECSuccess;
 }

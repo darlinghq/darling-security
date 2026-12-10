@@ -59,9 +59,10 @@ CFAbsoluteTime genTimeToCFAbsTime(
  */
 #define GENERAL_TIME_STRLEN	15		/* NOT including trailing NULL */
 
-void cfAbsTimeToGgenTime(
+void cfAbsTimeToGgenTime2(
 	CFAbsoluteTime		absTime,
-	char				*genTime);
+	char				*genTime,
+	size_t				genTimeSz);
 
 #define OCSPD_MAX_DIGEST_LEN		CC_SHA256_DIGEST_LENGTH
 

@@ -50,7 +50,7 @@ foreach(def ${DirDefs})
 	set(EXP_IN_FLAGS "${EXP_IN_FLAGS} -D${def}")
 endforeach()
 foreach(dir ${InclDirs})
-	set(EXP_IN_FLAGS "${EXP_IN_FLAGS} -I${dir}")
+	set(EXP_IN_FLAGS "${EXP_IN_FLAGS} -I\"${dir}\"")
 endforeach()
 
 set(EXP_IN_FLAGS "${EXP_IN_FLAGS} ${CMAKE_C_FLAGS}")

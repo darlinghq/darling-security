@@ -112,7 +112,7 @@ class SemaphoreWait {
 	NOCOPY(SemaphoreWait)
 #endif
 public:
-	SemaphoreWait(SemaphoreWait& originalWait);
+	SemaphoreWait(SemaphoreWait&& originalWait);
 	SemaphoreWait(Semaphore& semaphore, dispatch_time_t timeout = DISPATCH_TIME_FOREVER);
 	virtual ~SemaphoreWait();
 
