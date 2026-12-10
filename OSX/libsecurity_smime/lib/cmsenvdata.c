@@ -49,6 +49,7 @@
 #include <security_asn1/secasn1.h>
 #include <security_asn1/secerr.h>
 #include <Security/SecKeyPriv.h>
+#include <utilities/SecCFRelease.h>
 
 /*
  * SecCmsEnvelopedDataCreate - create an enveloped data message
