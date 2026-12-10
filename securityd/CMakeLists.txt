@@ -10,9 +10,7 @@ include_directories(
 set(MIG_USER_SOURCE_SUFFIX "User.cpp")
 set(MIG_SERVER_SOURCE_SUFFIX "Server.cpp")
 
-mig(mig/self.defs
-	MIG_FLAGS "-cpp"
-)
+mig(mig/self.defs)
 
 add_darling_executable(securityd_exe
 	src/acl_keychain.cpp
