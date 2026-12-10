@@ -2519,9 +2519,10 @@ static void restrictKeychainFile(const string &path)
 //
 // Nothing is done for setuid/setgid processes, sandboxed applications,
 // processes in the system preference domain (the root session), or when the
-// home directory is not an absolute path. A rootless Darling prefix runs the
-// user's guest processes with euid 0, so euid 0 alone is not a reason to skip:
-// the preference domain already tells a root session from a user's.
+// home directory (HOME, else the passwd entry's) is not an absolute path. A
+// rootless Darling prefix runs the user's guest processes with euid 0, so
+// euid 0 alone is not a reason to skip: the preference domain already tells a
+// root session from a user's.
 // Existing keychain files are never replaced or moved, except an empty
 // (zero-length) login.keychain-db, which can only be left behind by a process
 // that died while creating it and holds no data.
@@ -2542,13 +2543,14 @@ StorageManager::sessionLoginOnFirstUse()
 	if (issetugid())
 		return;
 
-	// An unset HOME falls back to the passwd entry, as the keychain paths do.
-	const char *home = getenv("HOME");
-	if (home && home[0] != '/')
-		return;
-
 	try {
 		if (defaultPreferenceDomain() != kSecPreferencesDomainUser || isAppSandboxed())
+			return;
+
+		// The home directory the keychain paths use: HOME, or the passwd entry
+		// when HOME is unset. Only an absolute one other than / is used.
+		string home = DLDbListCFPref::ExpandTildesInPath("~/");
+		if (home[0] != '/' || home.find_first_not_of('/') == string::npos)
 			return;
 
 		struct passwd *pw = getpwuid(uid);
