@@ -29,6 +29,9 @@
 #include "TrustSettings.h"
 #include "TrustSettingsSchema.h"
 #include <Security/SecTrustSettings.h>
+#if defined(DARLING)
+#include <Security/SecTrustInternal.h>
+#endif
 #include "TrustSettingsUtils.h"
 #include "TrustKeychains.h"
 #include "Certificate.h"
@@ -384,10 +387,35 @@ OSStatus TrustSettings::CreateTrustSettings(
 	CSSM_DATA fileData = {0, NULL};
 	OSStatus ortn = errSecSuccess;
 	struct stat sb;
+#ifndef DARLING
 	const char *path;
+#endif
 
 	/* get trust settings from file, one way or another */
 	switch(domain) {
+#ifdef DARLING
+		case kSecTrustSettingsDomainAdmin:
+		case kSecTrustSettingsDomainUser: {
+			CFRef<CFDataRef> data;
+			ortn = SecTrustLegacySettingsCopyData(domain, &data.aref());
+			if (ortn == errSecNoTrustSettings) {
+				// Continue to recognize settings on installations which have an older OCSPD provider.
+				OSStatus legacy = ocspdTrustSettingsRead(alloc, domain, fileData);
+				if (!legacy)
+					ortn = errSecSuccess;
+			} else if (!ortn) {
+				CFIndex length = data ? CFDataGetLength(data) : 0;
+				if (length != 0) {
+					fileData.Data = (uint8 *)alloc.malloc((size_t)length);
+					fileData.Length = (size_t)length;
+					memcpy(fileData.Data, CFDataGetBytePtr(data), (size_t)length);
+				} else {
+					ortn = errSecNoTrustSettings;
+				}
+			}
+			break;
+		}
+#else
 		case kSecTrustSettingsDomainAdmin:
 			/*
  			 * Quickie optimization: if it's not there, don't try to
@@ -405,6 +433,7 @@ OSStatus TrustSettings::CreateTrustSettings(
 			/* get settings from ocspd */
 			ortn = ocspdTrustSettingsRead(alloc, domain, fileData);
 			break;
+#endif
 		case kSecTrustSettingsDomainSystem:
 			/* immutable; it's safe for us to read this directly */
 			if(tsReadFile(SYSTEM_TRUST_SETTINGS_PATH, alloc, fileData)) {
@@ -539,7 +568,9 @@ void TrustSettings::flushToDisk()
 	 * an RPC if the settings file is simply not there.
 	 */
 	CFRef<CFDataRef> xmlData;
+#ifndef DARLING
 	CSSM_DATA cssmXmlData = {0, NULL};
+#endif
 	CFIndex numCerts = CFDictionaryGetCount(mTrustDict);
 	if(numCerts) {
 		xmlData.take(CFPropertyListCreateXMLData(NULL, mPropList));
@@ -548,8 +579,10 @@ void TrustSettings::flushToDisk()
 			trustSettingsDbg("flushToDisk, domain %d: error converting to XML", (int)mDomain);
 			MacOSError::throwMe(errSecInternalComponent);
 		}
+#ifndef DARLING
 		cssmXmlData.Data = (uint8 *)CFDataGetBytePtr(xmlData);
 		cssmXmlData.Length = CFDataGetLength(xmlData);
+#endif
 	}
 	else {
 		trustSettingsDbg("flushToDisk, domain %d: DELETING trust settings", (int)mDomain);
@@ -565,8 +598,21 @@ void TrustSettings::flushToDisk()
 			(int)mDomain, (long)ortn);
 		MacOSError::throwMe(errSecInternalComponent);
 	}
+#ifdef DARLING
+	{
+		const char *right = mDomain == kSecTrustSettingsDomainUser ? TRUST_SETTINGS_RIGHT_USER : TRUST_SETTINGS_RIGHT_ADMIN;
+		AuthorizationItem item = { right, 0, NULL, 0 };
+		AuthorizationRights rights = { 1, &item };
+		ortn = AuthorizationCopyRights(authRef, &rights, NULL,
+			kAuthorizationFlagExtendRights | kAuthorizationFlagInteractionAllowed | kAuthorizationFlagPreAuthorize, NULL);
+		if (ortn)
+			goto errOut;
+	}
+#endif
 	AuthorizationExternalForm authExt;
+#ifndef DARLING
 	CSSM_DATA authBlob = {sizeof(authExt), (uint8 *)&authExt};
+#endif
 	ortn = AuthorizationMakeExternalForm(authRef, &authExt);
 	if(ortn) {
 		trustSettingsDbg("flushToDisk, domain %d: AuthorizationMakeExternalForm returned %ld",
@@ -575,7 +621,14 @@ void TrustSettings::flushToDisk()
 		goto errOut;
 	}
 
+#ifdef DARLING
+	{
+		CFRef<CFDataRef> authorization(CFDataCreate(NULL, (const UInt8 *)&authExt, sizeof(authExt)));
+		ortn = authorization ? SecTrustLegacySettingsSetData(mDomain, authorization, xmlData) : errSecAllocate;
+	}
+#else
 	ortn = ocspdTrustSettingsWrite(mDomain, authBlob, cssmXmlData);
+#endif
 	if(ortn) {
 		trustSettingsDbg("flushToDisk, domain %d: ocspdTrustSettingsWrite returned %ld",
 			(int)mDomain, (long)ortn);

@@ -29,6 +29,7 @@ add_lib_ios_shim(libtrustd
 		SecTrustExceptionResetCount.m
 		SecTrustLoggingServer.m
 		SecTrustServer.c
+		SecTrustSettingsServer.c
 		SecTrustStoreServer.c
 		SecTrustStoreServer.m
 		trustd_spi.c

@@ -68,6 +68,8 @@
 
 #include "OTATrustUtilities.h"
 #include "trustd_spi.h"
+#include "SecTrustSettingsServer.h"
+#include <Security/SecTrustSettingsPriv.h>
 
 static bool SecXPCDictionarySetChainOptional(xpc_object_t message, const char *key, CFArrayRef path, CFErrorRef *error) {
     if (!path)
@@ -619,6 +621,61 @@ static void trustd_xpc_dictionary_handler(const xpc_connection_t connection, xpc
             CFReleaseSafe(scts);
             CFReleaseSafe(trustedLogs);
             CFReleaseSafe(exceptions);
+        } else if (operation == kSecXPCOpCopyLegacyTrustSettings || operation == kSecXPCOpSetLegacyTrustSettings) {
+            xpc_object_t domainValue = xpc_dictionary_get_value(event, kSecLegacyTrustSettingsDomainKey);
+            uint64_t domain = domainValue && xpc_get_type(domainValue) == XPC_TYPE_UINT64 ?
+                xpc_uint64_get_value(domainValue) : UINT64_MAX;
+            if (domain > UINT32_MAX) {
+                SecError(errSecParam, &error, CFSTR("Invalid trust settings domain"));
+            } else if (operation == kSecXPCOpCopyLegacyTrustSettings) {
+                CFDataRef settings = NULL;
+                OSStatus status = SecTrustSettingsCopyData(client.uid, (uint32_t)domain, &settings);
+                if (status)
+                    SecError(status, &error, CFSTR("Unable to read trust settings"));
+                else
+                    SecXPCDictionarySetData(replyMessage, kSecXPCKeyResult, settings, &error);
+                CFReleaseNull(settings);
+            } else {
+                CFDataRef auth = SecXPCDictionaryCopyData(event, kSecLegacyTrustSettingsAuthorizationKey, &error);
+                CFDataRef settings = NULL;
+                if (auth &&
+                    SecXPCDictionaryCopyDataOptional(event, kSecLegacyTrustSettingsDataKey, &settings, &error) &&
+                    replyMessage) {
+                    static dispatch_once_t writeQueueOnce;
+                    static dispatch_queue_t writeQueue;
+                    dispatch_once(&writeQueueOnce, ^{
+                        writeQueue = dispatch_queue_create("com.apple.trustd.trust-settings-write", DISPATCH_QUEUE_SERIAL);
+                    });
+                    uid_t caller = client.uid;
+                    xpc_object_t pendingReply = replyMessage;
+                    replyMessage = NULL;
+                    xpc_retain(connection);
+                    // Authorization can re-enter trustd to evaluate certificates.
+                    dispatch_async(writeQueue, ^{
+                        OSStatus status = SecTrustSettingsStoreData(caller, (uint32_t)domain, auth, settings);
+                        if (status) {
+                            CFErrorRef failure = NULL;
+                            SecError(status, &failure, CFSTR("Unable to write trust settings"));
+                            xpc_object_t errorObject = SecCreateXPCObjectWithCFError(failure);
+                            xpc_dictionary_set_value(pendingReply, kSecXPCKeyError, errorObject);
+                            xpc_release(errorObject);
+                            CFReleaseNull(failure);
+                        } else {
+                            SecTrustSettingsPurgeCache();
+                            SecTrustSettingsPurgeUserAdminCertsCache();
+                            xpc_dictionary_set_bool(pendingReply, kSecXPCKeyResult, true);
+                        }
+                        xpc_connection_send_message(connection, pendingReply);
+                        xpc_release(pendingReply);
+                        xpc_release(connection);
+                        CFReleaseNull(auth);
+                        CFReleaseNull(settings);
+                    });
+                } else {
+                    CFReleaseNull(auth);
+                    CFReleaseNull(settings);
+                }
+            }
         } else {
             SecXPCServerOperation *server_op = NULL;
             switch (operation) {
