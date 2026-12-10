@@ -43,6 +43,7 @@
 #define p12DecodeLog(args...)		secinfo("p12Decode", ## args)
 #define p12EncodeLog(args...)		secinfo("p12Encode", ## args)
 #define p12CryptoLog(args...)		secinfo("p12Crypto", ## args)
+#define p12EventLog(args...)		secinfo("p12Event", ## args)
 
 #endif	/* _PKCS12_TEMPLATES_H_ */
 
