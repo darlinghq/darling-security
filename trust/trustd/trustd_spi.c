@@ -38,6 +38,7 @@
 #include "trust/trustd/SecPinningDb.h"
 #include "trust/trustd/SecTrustExceptionResetCount.h"
 #include "trustd_spi.h"
+#include "SecTrustSettingsServer.h"
 
 #if TARGET_OS_OSX
 #include "trust/trustd/macOS/SecTrustOSXEntryPoints.h"
@@ -74,6 +75,7 @@ struct trustd trustd_spi = {
     .sec_valid_update = SecRevocationDbUpdate,
     .sec_trust_store_set_transparent_connection_pins = _SecTrustStoreSetTransparentConnectionPins,
     .sec_trust_store_copy_transparent_connection_pins = _SecTrustStoreCopyTransparentConnectionPins,
+    .sec_trust_settings_copy_data = SecTrustSettingsCopyData,
 };
 #endif
 

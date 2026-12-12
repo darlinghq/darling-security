@@ -33,6 +33,15 @@
 
 __BEGIN_DECLS
 
+#if defined(DARLING) && TARGET_OS_OSX
+#define kSecLegacyTrustSettingsDomainKey "trust-settings-domain"
+#define kSecLegacyTrustSettingsAuthorizationKey "trust-settings-authorization"
+#define kSecLegacyTrustSettingsDataKey "trust-settings-data"
+
+OSStatus SecTrustLegacySettingsCopyData(uint32_t domain, CFDataRef *settings);
+OSStatus SecTrustLegacySettingsSetData(uint32_t domain, CFDataRef authorization, CFDataRef settings);
+#endif
+
 /* args_in keys. */
 #define kSecTrustCertificatesKey "certificates"
 #define kSecTrustAnchorsKey "anchors"

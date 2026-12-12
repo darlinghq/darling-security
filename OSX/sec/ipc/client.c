@@ -263,6 +263,8 @@ static bool is_trust_operation(enum SecXPCOperation op) {
         case kSecXPCOpValidUpdate:
         case kSecXPCOpSetTransparentConnectionPins:
         case kSecXPCOpCopyTransparentConnectionPins:
+        case kSecXPCOpCopyLegacyTrustSettings:
+        case kSecXPCOpSetLegacyTrustSettings:
             return true;
         default:
             break;

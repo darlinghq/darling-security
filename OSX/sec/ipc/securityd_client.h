@@ -292,7 +292,9 @@ enum SecXPCOperation {
     kSecXPCOpCopyCARevocationAdditions,
     kSecXPCOpValidUpdate,
     kSecXPCOpSetTransparentConnectionPins,
-    kSecXPCOpCopyTransparentConnectionPins
+    kSecXPCOpCopyTransparentConnectionPins,
+    kSecXPCOpCopyLegacyTrustSettings,
+    kSecXPCOpSetLegacyTrustSettings
 };
 
 
@@ -443,6 +445,7 @@ struct trustd {
     bool (*sec_valid_update)(CFErrorRef *error);
     bool (*sec_trust_store_set_transparent_connection_pins)(CFStringRef appID, CFArrayRef exceptions, CFErrorRef *error);
     CFArrayRef (*sec_trust_store_copy_transparent_connection_pins)(CFStringRef appID, CFErrorRef *error);
+    OSStatus (*sec_trust_settings_copy_data)(uid_t uid, uint32_t domain, CFDataRef *settings);
 };
 
 extern struct trustd *gTrustd;

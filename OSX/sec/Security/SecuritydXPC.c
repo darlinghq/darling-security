@@ -283,6 +283,10 @@ CFStringRef SOSCCGetOperationDescription(enum SecXPCOperation op)
             return CFSTR("SetTransparentConnectionPins");
         case kSecXPCOpCopyTransparentConnectionPins:
             return CFSTR("CopyTransparentConnectionPins");
+        case kSecXPCOpCopyLegacyTrustSettings:
+            return CFSTR("CopyLegacyTrustSettings");
+        case kSecXPCOpSetLegacyTrustSettings:
+            return CFSTR("SetLegacyTrustSettings");
         default:
             return CFSTR("Unknown xpc operation");
     }
