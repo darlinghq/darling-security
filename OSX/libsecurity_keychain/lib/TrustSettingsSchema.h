@@ -134,6 +134,9 @@ enum {
 #define TRUST_SETTINGS_PATH				"/Library/Security/Trust Settings"
 #define ADMIN_TRUST_SETTINGS			"Admin.plist"
 
+#define TRUST_SETTINGS_RIGHT_USER "com.apple.trust-settings.user"
+#define TRUST_SETTINGS_RIGHT_ADMIN "com.apple.trust-settings.admin"
+
 /* 
  * The location of the system intermediate cert store keychain.
  */

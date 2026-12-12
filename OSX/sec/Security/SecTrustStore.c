@@ -36,6 +36,7 @@
 #include <ipc/securityd_client.h>
 #include "SecFramework.h"
 #include <sys/stat.h>
+#include <unistd.h>
 #include <stdio.h>
 #include <os/activity.h>
 #include <dirent.h>
@@ -45,6 +46,46 @@
 #include <utilities/SecCFWrappers.h>
 #include "utilities/SecDb.h"
 #include "SecTrustInternal.h"
+
+#if defined(DARLING) && TARGET_OS_OSX
+OSStatus SecTrustLegacySettingsCopyData(uint32_t domain, CFDataRef *settings)
+{
+    *settings = NULL;
+    if (gTrustd && gTrustd->sec_trust_settings_copy_data)
+        return gTrustd->sec_trust_settings_copy_data(geteuid(), domain, settings);
+
+    CFErrorRef error = NULL;
+    bool ok = securityd_send_sync_and_do(kSecXPCOpCopyLegacyTrustSettings, &error,
+        ^bool(xpc_object_t message, CFErrorRef *blockError) {
+            xpc_dictionary_set_uint64(message, kSecLegacyTrustSettingsDomainKey, domain);
+            return true;
+        },
+        ^bool(xpc_object_t reply, CFErrorRef *blockError) {
+            *settings = SecXPCDictionaryCopyData(reply, kSecXPCKeyResult, blockError);
+            return *settings != NULL;
+        });
+    OSStatus status = ok ? errSecSuccess : error ? SecErrorGetOSStatus(error) : errSecInternalComponent;
+    CFReleaseNull(error);
+    return status;
+}
+
+OSStatus SecTrustLegacySettingsSetData(uint32_t domain, CFDataRef authorization, CFDataRef settings)
+{
+    CFErrorRef error = NULL;
+    bool ok = securityd_send_sync_and_do(kSecXPCOpSetLegacyTrustSettings, &error,
+        ^bool(xpc_object_t message, CFErrorRef *blockError) {
+            xpc_dictionary_set_uint64(message, kSecLegacyTrustSettingsDomainKey, domain);
+            return SecXPCDictionarySetData(message, kSecLegacyTrustSettingsAuthorizationKey, authorization, blockError) &&
+                   SecXPCDictionarySetDataOptional(message, kSecLegacyTrustSettingsDataKey, settings, blockError);
+        },
+        ^bool(xpc_object_t reply, CFErrorRef *blockError) {
+            return SecXPCDictionaryGetBool(reply, kSecXPCKeyResult, blockError);
+        });
+    OSStatus status = ok ? errSecSuccess : error ? SecErrorGetOSStatus(error) : errSecInternalComponent;
+    CFReleaseNull(error);
+    return status;
+}
+#endif
 
 static CFStringRef kSecTrustStoreUserName = CFSTR("user");
 static CFStringRef kSecTrustStoreAdminName = CFSTR("admin");
