@@ -25,7 +25,11 @@
 // signer - Signing operation supervisor and controller
 //
 #include "bundlediskrep.h"
+#ifdef HAVE_CORE_ENTITLEMENTS
+#include "core-entitlements.h"
+#else
 #include "der_plist.h"
+#endif
 #include "signer.h"
 #include "resources.h"
 #include "signerutils.h"
@@ -972,6 +976,13 @@ void SecCodeSigner::Signer::cookEntitlements(CFDataRef entitlements, bool genera
 		CFRef<CFDictionaryRef> entDict = blob->entitlements();
 
 		if (generateDER) {
+#ifdef HAVE_CORE_ENTITLEMENTS
+			CFRef<CFDataRef> der;
+			if (CESerializeCFDictionary(CECRuntime, entDict.get(), &der.aref()) != kCENoError || !der) {
+				MacOSError::throwMe(errSecCSInvalidEntitlements);
+			}
+			size_t const der_size = CFDataGetLength(der);
+#else
 			CFRef<CFErrorRef> error = NULL;
 			size_t const der_size = der_sizeof_plist(entDict, &error.aref());
 
@@ -979,21 +990,28 @@ void SecCodeSigner::Signer::cookEntitlements(CFDataRef entitlements, bool genera
 				secerror("Getting DER size for entitlement plist failed: %@", error.get());
 				MacOSError::throwMe(errSecCSInvalidEntitlements);
 			}
+#endif
 
+			if (der_size > UINT32_MAX - sizeof(BlobCore)) {
+				MacOSError::throwMe(errSecCSInvalidEntitlements);
+			}
 			derBlob = EntitlementDERBlob::alloc(der_size);
 
 			if (derBlob == NULL) {
 				secerror("Cannot allocate buffer for DER entitlements of size %zu", der_size);
 				MacOSError::throwMe(errSecCSInvalidEntitlements);
 			}
+#ifdef HAVE_CORE_ENTITLEMENTS
+			memcpy(derBlob->der(), CFDataGetBytePtr(der), der_size);
+#else
 			uint8_t * const der_end = derBlob->der() + der_size;
 			uint8_t * const der_start = der_encode_plist(entDict, &error.aref(), derBlob->der(), der_end);
 
 			if (der_start != derBlob->der()) {
 				secerror("Entitlement DER start mismatch (%zu)", (size_t)(der_start - derBlob->der()));
-				free(derBlob);
 				MacOSError::throwMe(errSecCSInvalidEntitlements);
 			}
+#endif
 
 			*entitlementDER = makeCFData(derBlob, derBlob->length());
 			free(derBlob);

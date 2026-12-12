@@ -30,6 +30,14 @@ add_subdirectory(libsecurity_utilities)
 add_subdirectory(libsecurityd)
 add_subdirectory(utilities)
 
+set(core_entitlements_dependency)
+if (TARGET CoreEntitlements)
+	get_target_property(core_entitlements_include_dir CoreEntitlements SOURCE_DIR)
+	target_include_directories(security_codesigning PRIVATE ${core_entitlements_include_dir})
+	target_compile_definitions(security_codesigning PRIVATE HAVE_CORE_ENTITLEMENTS=1)
+	set(core_entitlements_dependency CoreEntitlements)
+endif()
+
 remove_sdk_framework(Security)
 
 set(DYLIB_COMPAT_VERSION "1.0.0")
@@ -260,6 +268,7 @@ add_separated_framework(Security
 		CryptoTokenKit # instead of ctkclient_sep
 
 		DER
+		${core_entitlements_dependency}
 		pam.2
 		sqlite3
 		xar
