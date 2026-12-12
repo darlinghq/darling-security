@@ -52,8 +52,14 @@ void ModuleNexusCommon::do_create(void *(*make)())
     {
         pointer = make();
     }
+    catch (const std::exception &e)
+    {
+        secerror("module nexus construction failed: %{public}s", e.what());
+        pointer = NULL;
+    }
     catch (...)
     {
+        secerror("module nexus construction failed: unknown exception");
         pointer = NULL;
     }
 }
