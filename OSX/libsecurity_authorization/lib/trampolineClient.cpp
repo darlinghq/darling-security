@@ -32,7 +32,13 @@
 #include <stdlib.h>
 #include <sys/socket.h>
 #include <Security/SecBase.h>
-#include <security_utilities/endian.h>
+#include <security_utilities/unix++.h>
+#include <crt_externs.h>
+#include <memory>
+#include <new>
+#include <spawn.h>
+#include <string.h>
+#include <vector>
 #include <security_utilities/debugging.h>
 
 #include "Security/Authorization.h"
@@ -45,14 +51,6 @@
 #include <sys/poll.h>
 #include <os/log.h>
 
-//
-// A few names for clarity's sake
-//
-enum {
-    READ = 0,        // read end of standard UNIX pipe
-    WRITE = 1        // write end of standard UNIX pipe
-};
-
 static os_log_t AUTH_LOG_DEFAULT() {
     static dispatch_once_t once;
     static os_log_t log;
@@ -62,21 +60,55 @@ static os_log_t AUTH_LOG_DEFAULT() {
 
 #define AUTH_LOG AUTH_LOG_DEFAULT()
 
-//
-// Where is the trampoline itself?
-//
-#if !defined(TRAMPOLINE)
-# define TRAMPOLINE "/usr/libexec/security_authtrampoline" /* fallback */
-#endif
+// Keep descriptors used by spawn actions distinct from the standard descriptors.
+static void takeLaunchDescriptors(int descriptors[2], UnixPlusPlus::AutoFileDesc& first,
+                                  UnixPlusPlus::AutoFileDesc& second)
+{
+    UnixPlusPlus::AutoFileDesc originalFirst(descriptors[0]);
+    UnixPlusPlus::AutoFileDesc originalSecond(descriptors[1]);
+    first = UnixPlusPlus::AutoFileDesc(fcntl(originalFirst, F_DUPFD_CLOEXEC, STDERR_FILENO + 1));
+    second = UnixPlusPlus::AutoFileDesc(fcntl(originalSecond, F_DUPFD_CLOEXEC, STDERR_FILENO + 1));
+}
 
+static int spawnAuthorizationTool(const char* tool, char* const argv[], char* const environment[],
+                                  int authorizationDescriptor, int communicationsDescriptor)
+{
+    posix_spawnattr_t attributes;
+    int error = posix_spawnattr_init(&attributes);
+    if (error != 0)
+        return error;
 
-//
-// Local (static) functions
-//
-static const char **argVector(const char *trampoline,
-const char *tool, const char *commFd,
-char *const *arguments);
+    posix_spawn_file_actions_t actions;
+    error = posix_spawn_file_actions_init(&actions);
+    if (error != 0) {
+        posix_spawnattr_destroy(&attributes);
+        return error;
+    }
 
+    error = posix_spawnattr_setflags(&attributes, POSIX_SPAWN_CLOEXEC_DEFAULT);
+    if (error == 0)
+        error = posix_spawn_file_actions_addinherit_np(&actions, authorizationDescriptor);
+    if (error == 0 && communicationsDescriptor >= 0)
+        error = posix_spawn_file_actions_adddup2(&actions, communicationsDescriptor, STDIN_FILENO);
+    if (error == 0 && communicationsDescriptor >= 0)
+        error = posix_spawn_file_actions_adddup2(&actions, communicationsDescriptor, STDOUT_FILENO);
+    if (error == 0 && communicationsDescriptor < 0)
+        error = posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
+
+    // Standard output without a communications pipe, and standard error, retain
+    // their usual inheritance. Private launch descriptors stay out of other tools.
+    const int first = communicationsDescriptor < 0 ? STDOUT_FILENO : STDERR_FILENO;
+    for (int fd = first; fd <= STDERR_FILENO && error == 0; ++fd) {
+        int flags = fcntl(fd, F_GETFD);
+        if (flags >= 0 && !(flags & FD_CLOEXEC))
+            error = posix_spawn_file_actions_addinherit_np(&actions, fd);
+    }
+    if (error == 0)
+        error = posix_spawn(nullptr, tool, &actions, &attributes, argv, environment);
+    posix_spawn_file_actions_destroy(&actions);
+    posix_spawnattr_destroy(&attributes);
+    return error;
+}
 
 OSStatus AuthorizationExecuteWithPrivileges(AuthorizationRef authorization,
                                             const char *pathToTool,
@@ -92,205 +124,77 @@ OSStatus AuthorizationExecuteWithPrivileges(AuthorizationRef authorization,
     return AuthorizationExecuteWithPrivilegesExternalForm(&extForm, pathToTool, flags, arguments, communicationsPipe);
 }
 
-//
-// The public client API function.
-//
-OSStatus AuthorizationExecuteWithPrivilegesExternalForm(const AuthorizationExternalForm * extForm,
-const char *pathToTool,
-AuthorizationFlags flags,
-char *const *arguments,
-FILE **communicationsPipe)
+// Launch through the ordinary guest process API. Authorization Services carries
+// the reference and communications channel without changing the caller's credentials.
+OSStatus AuthorizationExecuteWithPrivilegesExternalForm(const AuthorizationExternalForm* extForm,
+    const char* pathToTool, AuthorizationFlags flags, char* const* arguments, FILE** communicationsPipe)
 {
-    os_log(AUTH_LOG, "AuthorizationExecuteWithPrivileges and AuthorizationExecuteWithPrivilegesExternalForm are deprecated and functionality will be removed soon - please update your application");
-    if (extForm == NULL)
+    if (communicationsPipe)
+        *communicationsPipe = nullptr;
+    if (!extForm || !pathToTool)
         return errAuthorizationInvalidPointer;
-    
-    // flags are currently reserved
     if (flags != 0)
         return errAuthorizationInvalidFlags;
-    
-    // compute the argument vector here because we can't allocate memory once we fork.
-    
-    // where is the trampoline?
-#if defined(NDEBUG)
-    const char *trampoline = TRAMPOLINE;
-#else //!NDEBUG
-    const char *trampoline = getenv("AUTHORIZATIONTRAMPOLINE");
-    if (!trampoline)
-        trampoline = TRAMPOLINE;
-#endif //NDEBUG
-    
-    // make a data exchange pipe
-    int dataPipe[2];
-    if (pipe(dataPipe)) {
-        os_log_error(AUTH_LOG, "data pipe failure");
-        return errAuthorizationToolExecuteFailure;
-    }
-    
-    // make text representation of the pipe handle
-    char pipeFdText[20];
-    snprintf(pipeFdText, sizeof(pipeFdText), "auth %d", dataPipe[READ]);
-    const char **argv = argVector(trampoline, pathToTool, pipeFdText, arguments);
-    
-    // make a notifier pipe
-    int notify[2];
-    if (pipe(notify)) {
-        close(dataPipe[READ]); close(dataPipe[WRITE]);
-        if(argv) {
-            free(argv);
+
+    try {
+        std::vector<char*> argv{ const_cast<char*>(pathToTool) };
+        if (arguments) {
+            for (auto argument = arguments; *argument; ++argument)
+                argv.push_back(*argument);
         }
-        os_log_error(AUTH_LOG, "notify pipe failure");
-        return errAuthorizationToolExecuteFailure;
-    }
-    
-    // make the communications pipe if requested
-    int comm[2];
-    if (communicationsPipe && socketpair(AF_UNIX, SOCK_STREAM, 0, comm)) {
-        close(notify[READ]); close(notify[WRITE]);
-        close(dataPipe[READ]); close(dataPipe[WRITE]);
-        if(argv) {
-            free(argv);
+        argv.push_back(nullptr);
+
+        int descriptors[2];
+        if (pipe(descriptors) != 0)
+            return errAuthorizationToolExecuteFailure;
+
+        UnixPlusPlus::AutoFileDesc reference, writer;
+        takeLaunchDescriptors(descriptors, reference, writer);
+        if (!reference.isOpen() || !writer.isOpen())
+            return errAuthorizationToolExecuteFailure;
+
+        // A single external form fits in an empty pipe. Fill it before spawning
+        // so an exec error or an early exit cannot break the write.
+        ssize_t written;
+        do {
+            written = write(writer, extForm, sizeof(*extForm));
+        } while (written < 0 && errno == EINTR);
+        if (written != sizeof(*extForm))
+            return errAuthorizationInternal;
+
+        char referenceVariable[64];
+        snprintf(referenceVariable, sizeof(referenceVariable), "__AUTHORIZATION=auth %d", reference.fd());
+        std::vector<char*> environment;
+        for (auto entry = *_NSGetEnviron(); entry && *entry; ++entry) {
+            if (strncmp(*entry, "__AUTHORIZATION=", sizeof("__AUTHORIZATION=") - 1) != 0)
+                environment.push_back(*entry);
         }
-        os_log_error(AUTH_LOG, "comm pipe failure");
-        return errAuthorizationToolExecuteFailure;
-    }
-    
-    OSStatus status = errSecSuccess;
-    
-    // do the standard forking tango...
-    int delay = 1;
-    for (int n = 5;; n--, delay *= 2) {
-        switch (fork()) {
-            case -1:    // error
-                if (errno == EAGAIN) {
-                    // potentially recoverable resource shortage
-                    if (n > 0) {
-                        os_log(AUTH_LOG, "resource shortage (EAGAIN), delaying %d seconds", delay);
-                        sleep(delay);
-                        continue;
-                    }
-                }
-                os_log_error(AUTH_LOG, "fork failed (errno=%d)", errno);
-                close(notify[READ]); close(notify[WRITE]);
-                status = errAuthorizationToolExecuteFailure;
-                goto exit_point;
-                
-            default: {    // parent
-                // close foreign side of pipes
-                close(notify[WRITE]);
-                if (communicationsPipe)
-                    close(comm[WRITE]);
-                
-                close(dataPipe[READ]);
-                if (write(dataPipe[WRITE], extForm, sizeof(*extForm)) != sizeof(*extForm)) {
-                    os_log_error(AUTH_LOG, "fwrite data failed (errno=%d)", errno);
-                    status = errAuthorizationInternal;
-                    close(notify[READ]);
-                    close(dataPipe[WRITE]);
-                    if (communicationsPipe) {
-                        close(comm[READ]);
-                    }
-                    goto exit_point;
-                }
-                // get status notification from child
-                os_log_debug(AUTH_LOG, "parent waiting for status");
-                ssize_t rc = read(notify[READ], &status, sizeof(status));
-                status = n2h(status);
-                switch (rc) {
-                    default:                // weird result of read: post error
-                        os_log_error(AUTH_LOG, "unexpected read return value %ld", long(rc));
-                        status = errAuthorizationToolEnvironmentError;
-                        // fall through
-                    case sizeof(status):    // read succeeded: child reported an error
-                        os_log_error(AUTH_LOG, "parent received status=%d", (int)status);
-                        close(notify[READ]);
-                        close(dataPipe[WRITE]);
-                        if (communicationsPipe) {
-                            close(comm[READ]);
-                            close(comm[WRITE]);
-                        }
-                        goto exit_point;
-                    case 0:                    // end of file: exec succeeded
-                        close(notify[READ]);
-                        close(dataPipe[WRITE]);
-                        if (communicationsPipe)
-                            *communicationsPipe = fdopen(comm[READ], "r+");
-                        os_log_debug(AUTH_LOG, "parent resumes (no error)");
-                        status = errSecSuccess;
-                        goto exit_point;
-                }
-            }
-                
-            case 0:        // child
-                // close foreign side of pipes
-                close(notify[READ]);
-                if (communicationsPipe)
-                    close(comm[READ]);
-                
-                // close write end of the data PIPE
-                close(dataPipe[WRITE]);
-                
-                // fd 1 (stdout) holds the notify write end
-                dup2(notify[WRITE], 1);
-                close(notify[WRITE]);
-                
-                // fd 0 (stdin) holds either the comm-link write-end or /dev/null
-                if (communicationsPipe) {
-                    dup2(comm[WRITE], 0);
-                    close(comm[WRITE]);
-                } else {
-                    close(0);
-                    open("/dev/null", O_RDWR);
-                }
-                
-                // okay, execute the trampoline
-                if (argv)
-                    execv(trampoline, (char *const*)argv);
-                
-                // execute failed - tell the parent
-            {
-                // in case of failure, close read end of the data pipe as well
-                close(dataPipe[WRITE]);
-                close(dataPipe[READ]);
-                OSStatus error = errAuthorizationToolExecuteFailure;
-                error = h2n(error);
-                write(1, &error, sizeof(error));
-                _exit(1);
-            }
+        environment.push_back(referenceVariable);
+        environment.push_back(nullptr);
+
+        UnixPlusPlus::AutoFileDesc local, remote;
+        std::unique_ptr<FILE, decltype(&fclose)> stream(nullptr, fclose);
+        if (communicationsPipe) {
+            if (socketpair(AF_UNIX, SOCK_STREAM, 0, descriptors) != 0)
+                return errAuthorizationToolExecuteFailure;
+            takeLaunchDescriptors(descriptors, local, remote);
+            if (!local.isOpen() || !remote.isOpen())
+                return errAuthorizationToolExecuteFailure;
+            stream.reset(fdopen(local, "r+"));
+            if (!stream)
+                return errAuthorizationInternal;
+            local.clear();
         }
+
+        if (spawnAuthorizationTool(pathToTool, argv.data(), environment.data(), reference, remote) != 0)
+            return errAuthorizationToolExecuteFailure;
+        if (communicationsPipe)
+            *communicationsPipe = stream.release();
+        return errAuthorizationSuccess;
+    } catch (const std::bad_alloc&) {
+        return errAuthorizationInternal;
     }
-    
-exit_point:
-    free(argv);
-    return status;
 }
-
-
-//
-// Build an argv vector
-//
-static const char **argVector(const char *trampoline, const char *pathToTool,
-const char *mboxFdText, char *const *arguments)
-{
-    int length = 0;
-    if (arguments) {
-        for (char *const *p = arguments; *p; p++)
-            length++;
-    }
-    if (const char **args = (const char **)malloc(sizeof(const char *) * (length + 4))) {
-        args[0] = trampoline;
-        args[1] = pathToTool;
-        args[2] = mboxFdText;
-        if (arguments)
-            for (int n = 0; arguments[n]; n++)
-                args[n + 3] = arguments[n];
-        args[length + 3] = NULL;
-        return args;
-    }
-    return NULL;
-}
-
-
 
 OSStatus AuthorizationExecuteWithPrivilegesInternal(const AuthorizationRef authorization,
                                                     const char * _Nonnull pathToTool,
