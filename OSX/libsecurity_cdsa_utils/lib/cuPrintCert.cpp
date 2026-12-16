@@ -150,7 +150,7 @@ static void printOid(OidParser &parser, const CSSM_DATA *oid)
 		printf("EMPTY\n");
 		return;
 	}
-	parser.oidParse(oid->Data, (unsigned int)oid->Length, strBuf);
+	parser.oidParse(oid->Data, (unsigned int)oid->Length, strBuf, sizeof(strBuf));
 	printf("%s\n", strBuf);
 }
 
