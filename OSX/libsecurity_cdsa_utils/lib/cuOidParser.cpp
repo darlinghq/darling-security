@@ -171,28 +171,29 @@ static CSSM_BOOL parseOidWithConfig(
 	char				*nextCr;		// next CR if any
 	char				*nextNl;		// next NL if any
 	char				*eol;			// end of line
+	size_t				len;
 
-	if(configData == NULL) {
+	if((configData == NULL) || (strSz == 0)) {
 		return CSSM_FALSE;
 	}
 
 	/* cook up a full OID string, with tag and length */
-        size_t fullOidStrLen = (3 * oid->Length) +
+	size_t fullOidStrLen = (3 * oid->Length) +
 												// 2 chars plus space per byte
 		strlen(OID_ENTRY_START) +				// "OID = "
 		6 +										// 06 xx - tag and length
 		1;										// NULL
-        fullOidStr = (char *)malloc(fullOidStrLen);
+	fullOidStr = (char *)malloc(fullOidStrLen);
 	if(fullOidStr == NULL) {
 		return CSSM_FALSE;
 	}
 	/* subsequent errors to errOut: */
 
-        snprintf(fullOidStr, fullOidStrLen, "OID = 06 %02X", (unsigned)oid->Length);
+	snprintf(fullOidStr, fullOidStrLen, "OID = 06 %02X", (unsigned)oid->Length);
 	cp = fullOidStr + strlen(fullOidStr);
 	for(i=0; i<oid->Length; i++) {
 		/* add one byte */
-                snprintf(cp, fullOidStrLen - (cp - fullOidStr), " %02X", oid->Data[i]);
+		snprintf(cp, fullOidStrLen - (cp - fullOidStr), " %02X", oid->Data[i]);
 		/* move cp to current end of string */
 		cp += strlen(cp);
 	}
@@ -249,7 +250,13 @@ static CSSM_BOOL parseOidWithConfig(
 		eol = nextCr;
 	}
 
-        strlcpy(strBuf, descStart, strSz);
+	/* caller's string buf = remainder of description line, cut to the buffer */
+	len = (size_t)(eol - descStart);
+	if(len > (strSz - 1)) {
+		len = strSz - 1;
+	}
+	memcpy(strBuf, descStart, len);
+	strBuf[len] = '\0';
 	brtn = CSSM_TRUE;
 errOut:
 	if(fullOidStr != NULL) {
@@ -295,20 +302,22 @@ void OidParser::oidParse(
 	oid.Data = (uint8  *)oidp;
 	oid.Length = oidLen;
 
+	if(strLen == 0) {
+		return;
+	}
 	if((oidLen == 0) || (oidp == NULL)) {
-		strcpy(strBuf, "EMPTY");
+		snprintf(strBuf, strLen, "EMPTY");
 		return;
 	}
 	if(parseOidWithConfig(configData, &oid, strBuf, strLen) == CSSM_FALSE) {
 		/* no config file, just dump the bytes */
-		char cbuf[8];
-
-		snprintf(strBuf, strLen, "OID : < 06 %02X ", (unsigned)oid.Length);
-		for(i=0; i<oid.Length; i++) {
-			snprintf(cbuf, sizeof(cbuf), "%02X ", oid.Data[i]);
-			strcat(strBuf, cbuf);
+		size_t used = (size_t)snprintf(strBuf, strLen, "OID : < 06 %02X ", (unsigned)oid.Length);
+		for(i=0; i<oid.Length && used < strLen; i++) {
+			used += (size_t)snprintf(strBuf + used, strLen - used, "%02X ", oid.Data[i]);
 		}
-		strcat(strBuf, ">");
+		if(used < strLen) {
+			snprintf(strBuf + used, strLen - used, ">");
+		}
 	}
 }
 
