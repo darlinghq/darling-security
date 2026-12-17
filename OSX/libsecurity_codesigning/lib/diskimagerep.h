@@ -65,7 +65,7 @@ public:
 
 private:
 	void setup();
-	static bool readHeader(UnixPlusPlus::FileDesc& fd, UDIFFileHeader& header);
+	static bool readHeader(UnixPlusPlus::FileDesc& fd, UDIFFileHeader& header, size_t& headerOffset);
 
 private:
 	UDIFFileHeader mHeader;						// disk image header (all fields NBO)

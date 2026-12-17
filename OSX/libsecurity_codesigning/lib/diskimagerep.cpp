@@ -30,6 +30,7 @@
 #include "CodeSigner.h"
 #include <security_utilities/endian.h>
 #include <algorithm>
+#include <cstddef>
 
 
 namespace Security {
@@ -40,28 +41,26 @@ using Security::h2n;
 using namespace UnixPlusPlus;
 
 
-static const int32_t udifVersion = 4;		// supported image file version
-	
+static const uint32_t udifVersion = 4;
+static_assert(sizeof(UDIFFileHeader) == 512, "UDIF trailer size");
+static_assert(offsetof(UDIFFileHeader, fUDIFCodeSignOffset) == 296, "UDIF signature offset");
+static_assert(offsetof(UDIFFileHeader, fUDIFCodeSignLength) == 304, "UDIF signature length");
 
-//
-// Temporary hack to imply a fUDIFCryptosigFieldsset at the start of the "reserved" area of an UDIF header
-//
-bool DiskImageRep::readHeader(FileDesc& fd, UDIFFileHeader& header)
+bool DiskImageRep::readHeader(FileDesc& fd, UDIFFileHeader& header, size_t& headerOffset)
 {
-	// the UDIF "header" is in fact the last 512 bytes of the file, with no particular alignment
-	static const size_t headerLength = sizeof(header);
-	size_t length = fd.fileSize();
-	if (length < sizeof(UDIFFileHeader) + sizeof(BlobCore))
+	// The UDIF header is stored in the last 512 bytes of the file.
+	const size_t headerLength = sizeof(header);
+	FileDesc::UnixStat st;
+	fd.fstat(st);
+	if (st.st_size < 0 || static_cast<uint64_t>(st.st_size) > SIZE_MAX
+			|| static_cast<uint64_t>(st.st_size) < headerLength + sizeof(BlobCore))
 		return false;
-	size_t headerOffset = length - sizeof(UDIFFileHeader);
+	headerOffset = static_cast<size_t>(st.st_size) - headerLength;
 	if (fd.read(&header, headerLength, headerOffset) != headerLength)
 		return false;
-	if (n2h(header.fUDIFSignature) != kUDIFSignature)
-		return false;
-	if (n2h(header.fUDIFVersion) != udifVersion)	// current as of this writing
-		return false;
-	
-	return true;
+	return n2h(header.fUDIFSignature) == kUDIFSignature
+		&& n2h(header.fUDIFVersion) == udifVersion
+		&& n2h(header.fUDIFHeaderSize) == headerLength;
 }
 
 
@@ -84,33 +83,31 @@ void DiskImageRep::setup()
 	free((void*)mSigningData);
 	mSigningData = NULL;
 	
-	// the UDIF "header" is in fact the last 512 bytes of the file, with no particular alignment
-	if (!readHeader(fd(), this->mHeader))
-		UnixError::throwMe(errSecCSBadDiskImageFormat);
+	if (!readHeader(fd(), mHeader, mHeaderOffset))
+		MacOSError::throwMe(errSecCSBadDiskImageFormat);
 
-	mHeaderOffset = fd().fileSize() - sizeof(UDIFFileHeader);
-	size_t signatureOffset = size_t(n2h(this->mHeader.fUDIFCodeSignOffset));
-	size_t signatureLength = size_t(n2h(this->mHeader.fUDIFCodeSignLength));
-	this->mHeader.fUDIFCodeSignLength = 0;		// blind length (signature covers header)
+	const uint64_t signatureOffset = n2h(mHeader.fUDIFCodeSignOffset);
+	const uint64_t signatureLength = n2h(mHeader.fUDIFCodeSignLength);
+	mHeader.fUDIFCodeSignLength = 0;		// blind length (signature covers header)
 	if (signatureOffset == 0) {
-		mEndOfDataOffset = mHeaderOffset;
-		mHeader.fUDIFCodeSignOffset = h2n(mHeaderOffset);
-		return;		// unsigned, header prepared for possible signing
-	} else {
-		mEndOfDataOffset = signatureOffset;
-	}
-	
-	// read the signature superblob
-	const size_t frameLength = mHeaderOffset - signatureOffset;		// room to following header
-	if (EmbeddedSignatureBlob* blob = EmbeddedSignatureBlob::readBlob(fd(), signatureOffset, frameLength)) {
-		if (blob->length() != frameLength
-				|| frameLength != signatureLength
-				|| !blob->strictValidateBlob(frameLength)) {
-			free(blob);
+		if (signatureLength != 0)
 			MacOSError::throwMe(errSecCSBadDiskImageFormat);
-		}
-		mSigningData = blob;
+		mEndOfDataOffset = mHeaderOffset;
+		mHeader.fUDIFCodeSignOffset = h2n(static_cast<uint64_t>(mHeaderOffset));
+		return;		// unsigned, header prepared for possible signing
 	}
+	if (signatureOffset > mHeaderOffset || signatureLength != mHeaderOffset - signatureOffset
+			|| signatureLength < sizeof(BlobCore) || signatureLength > UINT32_MAX)
+		MacOSError::throwMe(errSecCSBadDiskImageFormat);
+
+	mEndOfDataOffset = static_cast<size_t>(signatureOffset);
+	const size_t frameLength = static_cast<size_t>(signatureLength);
+	EmbeddedSignatureBlob* blob = EmbeddedSignatureBlob::readBlob(fd(), mEndOfDataOffset, frameLength);
+	if (!blob || blob->length() != frameLength || !blob->strictValidateBlob(frameLength)) {
+		free(blob);
+		MacOSError::throwMe(errSecCSBadDiskImageFormat);
+	}
+	mSigningData = blob;
 }
 	
 	
@@ -135,7 +132,8 @@ CFDataRef DiskImageRep::identification()
 bool DiskImageRep::candidate(FileDesc &fd)
 {
 	UDIFFileHeader header;
-	return readHeader(fd, header) == true;
+	size_t headerOffset;
+	return readHeader(fd, header, headerOffset);
 }
 
 
@@ -228,8 +226,8 @@ void DiskImageRep::Writer::flush()
 	
 	// now (re)write disk image header after it
 	UDIFFileHeader fullHeader = rep->mHeader;
-	fullHeader.fUDIFCodeSignOffset = h2n(location);
-	fullHeader.fUDIFCodeSignLength = h2n(mSigningData->length());
+	fullHeader.fUDIFCodeSignOffset = h2n(static_cast<uint64_t>(location));
+	fullHeader.fUDIFCodeSignLength = h2n(static_cast<uint64_t>(mSigningData->length()));
 	fd().writeAll(&fullHeader, sizeof(rep->mHeader));
     fd().truncate(fd().position());
 }
