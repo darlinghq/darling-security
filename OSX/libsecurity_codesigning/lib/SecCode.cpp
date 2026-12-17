@@ -222,17 +222,20 @@ OSStatus SecCodeCreateWithXPCMessage(xpc_object_t message, SecCSFlags flags,
 
 	checkFlags(flags);
 
-	if (xpc_get_type(message) != XPC_TYPE_DICTIONARY) {
+	if (!message || xpc_get_type(message) != XPC_TYPE_DICTIONARY) {
 		return errSecCSInvalidObjectRef;
 	}
 	
-	xpc_connection_t connection = xpc_dictionary_get_remote_connection(message);
-	if (connection == NULL) {
+	if (xpc_dictionary_get_remote_connection(message) == NULL) {
 		return errSecCSInvalidObjectRef;
 	}
 
 	audit_token_t t = {0};
-	xpc_connection_get_audit_token(connection, &t);
+	// Identify the sender of this message even if the connection received another one.
+	xpc_dictionary_get_audit_token(message, &t);
+	if (static_cast<pid_t>(t.val[5]) <= 0 || t.val[7] == 0) {
+		return errSecCSInvalidObjectRef;
+	}
 
 	return SecCodeCreateWithAuditToken(&t, flags, target);
 
