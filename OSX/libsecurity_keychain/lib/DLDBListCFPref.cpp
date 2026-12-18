@@ -115,7 +115,8 @@ DLDbListCFPref::DLDbListCFPref(SecPreferencesDomain domain) : mDomain(domain), m
     mSearchListSet(false), mDefaultDLDbIdentifierSet(false), mLoginDLDbIdentifierSet(false)
 {
     secinfo("secpref", "New DLDbListCFPref %p for domain %d", this, domain);
-	loadPropertyList(true);
+	// Loaded on first use: expanding "~" can throw, and this runs inside the
+	// globals() ModuleNexus, which would then fail every later call.
 }
 
 void DLDbListCFPref::set(SecPreferencesDomain domain)
@@ -925,6 +926,8 @@ DLDbListCFPref::searchList()
 {
     if (!mSearchListSet)
     {
+        if (!mPropertyList)
+            loadPropertyList(true);
         CFArrayRef searchList = reinterpret_cast<CFArrayRef>(CFDictionaryGetValue(mPropertyList, kDefaultDLDbListKey));
         if (searchList && CFGetTypeID(searchList) != CFArrayGetTypeID())
             searchList = NULL;
@@ -966,6 +969,9 @@ DLDbListCFPref::searchList()
 void
 DLDbListCFPref::searchList(const vector<DLDbIdentifier> &searchList)
 {
+    // Load now so a failure is thrown here, not from the destructor's save().
+    if (!mPropertyList)
+        loadPropertyList(true);
     if(searchList.size() == 0) {
         mSearchList.clear();
         mSearchListSet = false;
@@ -997,6 +1003,8 @@ DLDbListCFPref::defaultDLDbIdentifier()
 	
     if (!mDefaultDLDbIdentifierSet)
     {
+        if (!mPropertyList)
+            loadPropertyList(true);
         CFArrayRef defaultArray = reinterpret_cast<CFArrayRef>(CFDictionaryGetValue(mPropertyList, kDefaultKeychainKey));
         if (defaultArray && CFGetTypeID(defaultArray) != CFArrayGetTypeID())
             defaultArray = NULL;
@@ -1073,6 +1081,8 @@ DLDbListCFPref::loginDLDbIdentifier()
 {
     if (!mLoginDLDbIdentifierSet)
     {
+        if (!mPropertyList)
+            loadPropertyList(true);
         CFArrayRef loginArray = reinterpret_cast<CFArrayRef>(CFDictionaryGetValue(mPropertyList, kLoginKeychainKey));
         if (loginArray && CFGetTypeID(loginArray) != CFArrayGetTypeID())
             loginArray = NULL;
