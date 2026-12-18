@@ -4,6 +4,13 @@
 
 https://github.com/apple-oss-distributions/Security/tree/Security-59754.140.13
 
+The tree is Apple's `Security-59754.140.13`.  Apple's newest release is
+`Security-61901.120.67` (2026-06-05); Apple publishes one squashed commit per build, so a
+vendor drop between the two (12 621 files, +871 169/-185 788) is not reviewable, and the
+delta is dominated by Apple-internal renames, API redesigns and feature work.  Fixes are
+therefore carried one by one, each with the Apple file and release tag in its commit
+message.
+
 ## Optional Secret Service backend
 
 `securityd` can store generic and internet password items in the host's
