@@ -191,6 +191,14 @@ static bool securityd_in_system_context(void) {
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
         runningInSystemContext = (getuid() == 0);
+#ifdef DARLING
+        // Darling's one launchd domain reports the System session to every process, so the session does not tell a
+        // user process from a system one. A process of a non-root user is a user process, as on macOS: its trust
+        // evaluations go to the trustd agent, which runs as that user and so sees the user's keychains.
+        if (!runningInSystemContext) {
+            return;
+        }
+#endif
         if (!runningInSystemContext) {
             char *manager;
             if (vproc_swap_string(NULL, VPROC_GSK_MGR_NAME, NULL, &manager) == NULL) {
