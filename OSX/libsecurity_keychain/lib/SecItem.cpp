@@ -4380,12 +4380,19 @@ static Mutex& gParentCertCacheLock() {
 }
 static CFMutableDictionaryRef gParentCertCache;
 static CFMutableArrayRef gParentCertCacheList;
+static uint64_t gParentCertCachePurges;
 #define PARENT_CACHE_SIZE 100
 
 void SecItemParentCachePurge() {
     StLock<Mutex> _(gParentCertCacheLock());
     CFReleaseNull(gParentCertCache);
     CFReleaseNull(gParentCertCacheList);
+    gParentCertCachePurges++;
+}
+
+static uint64_t parentCachePurges() {
+    StLock<Mutex> _(gParentCertCacheLock());
+    return gParentCertCachePurges;
 }
 
 static CFArrayRef CF_RETURNS_RETAINED parentCacheRead(SecCertificateRef certificate) {
@@ -4409,11 +4416,13 @@ static CFArrayRef CF_RETURNS_RETAINED parentCacheRead(SecCertificateRef certific
     return parents;
 }
 
-static void parentCacheWrite(SecCertificateRef certificate, CFArrayRef parents) {
+// Parents that were looked up before the last purge are not cached: they may come from an old search list.
+static void parentCacheWrite(SecCertificateRef certificate, CFArrayRef parents, uint64_t purges) {
     CFDataRef digest = SecCertificateGetSHA1Digest(certificate);
     if (!digest) return;
 
     StLock<Mutex> _(gParentCertCacheLock());
+    if (purges != gParentCertCachePurges) return;
     if (!gParentCertCache || !gParentCertCacheList) {
         CFReleaseNull(gParentCertCache);
         gParentCertCache = makeCFMutableDictionary();
@@ -4447,6 +4456,8 @@ CFArrayRef
 SecItemCopyParentCertificates_osx(SecCertificateRef certificate, void *context)
 {
 #pragma unused (context) /* for now; in future this can reference a container object */
+	uint64_t purges = parentCachePurges();
+
 	/* Check for parents in keychain cache */
 	CFArrayRef parents = parentCacheRead(certificate);
 	if (parents) {
@@ -4534,7 +4545,7 @@ SecItemCopyParentCertificates_osx(SecCertificateRef certificate, void *context)
 	CFReleaseSafe(normalizedIssuer);
 
 	/* Add to cache. */
-	parentCacheWrite(certificate, result);
+	parentCacheWrite(certificate, result, purges);
 
 	return result;
 }
