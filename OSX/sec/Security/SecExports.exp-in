@@ -424,6 +424,8 @@ _SecCertificateCopyRFC822Names
 _SecCertificateCopyRFC822NamesFromSubject
 _SecCertificateCopySerialNumber
 _SecCertificateCopySerialNumberData
+_SecCertificateCopyNotValidBeforeDate
+_SecCertificateCopyNotValidAfterDate
 #if TARGET_OS_OSX && TARGET_CPU_ARM64
 _SecCertificateCopySerialNumber$LEGACYMAC
 #endif

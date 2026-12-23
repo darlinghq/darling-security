@@ -4082,6 +4082,24 @@ CFAbsoluteTime SecCertificateNotValidAfter(SecCertificateRef certificate) {
 	return certificate->_notAfter;
 }
 
+CFDateRef SecCertificateCopyNotValidBeforeDate(SecCertificateRef certificate) {
+    CFDateRef date = NULL;
+    if (!certificate) {
+        return NULL;
+    }
+    date = CFDateCreate(NULL, certificate->_notBefore);
+    return date;
+}
+
+CFDateRef SecCertificateCopyNotValidAfterDate(SecCertificateRef certificate) {
+    CFDateRef date = NULL;
+    if (!certificate) {
+        return NULL;
+    }
+    date = CFDateCreate(NULL, certificate->_notAfter);
+    return date;
+}
+
 CFMutableArrayRef SecCertificateCopySummaryProperties(
     SecCertificateRef certificate, CFAbsoluteTime verifyTime) {
     CFAllocatorRef allocator = CFGetAllocator(certificate);
