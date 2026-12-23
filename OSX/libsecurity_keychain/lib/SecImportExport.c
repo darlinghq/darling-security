@@ -44,6 +44,7 @@
 const CFStringRef __nonnull kSecImportExportPassphrase = CFSTR("passphrase");
 const CFStringRef __nonnull kSecImportExportKeychain = CFSTR("keychain");
 const CFStringRef __nonnull kSecImportExportAccess = CFSTR("access");
+const CFStringRef __nonnull kSecImportToMemoryOnly = CFSTR("memory");
 
 const CFStringRef __nonnull kSecImportItemLabel = CFSTR("label");
 const CFStringRef __nonnull kSecImportItemKeyID = CFSTR("keyid");
@@ -143,6 +144,9 @@ OSStatus SecPKCS12Import(CFDataRef pkcs12_data, CFDictionaryRef options, CFArray
 {
 	if (_CFMZEnabled()) {
 		return SecPKCS12Import_ios(pkcs12_data, options, items);
+	}
+	if (options && CFDictionaryGetValue(options, kSecImportToMemoryOnly) == kCFBooleanTrue) {
+		return items ? SecPKCS12Import_ios(pkcs12_data, options, items) : errSecParam;
 	}
 	// SecPKCS12Import is implemented on Mac OS X in terms of the existing
 	// SecKeychainItemImport API, which supports importing items into a

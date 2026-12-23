@@ -172,14 +172,16 @@ static int p12Decrypt(pkcs12_context * context, const SecAsn1AlgId *algId,
 	if(keySizeInBits)
         alloc_item(context, &key, (keySizeInBits+7)/8);
     require_noerr(p12_pbe_gen(context->passphrase, pbep.salt.Data, pbep.salt.Length, 
-        iterCount, PBE_ID_Key, key.Data, key.Length), out);
+        iterCount, PBE_ID_Key, key.Data, key.Length,
+            CC_SHA1_BLOCK_BYTES, CC_SHA1_DIGEST_LENGTH), out);
         
 	/* P12 style IV derivation, optional */
 	SecAsn1Item iv = {0, NULL};
 	if(blockSizeInBytes) {
 		alloc_item(context, &iv, blockSizeInBytes);
         require_noerr(p12_pbe_gen(context->passphrase, pbep.salt.Data, pbep.salt.Length, 
-            iterCount, PBE_ID_IV, iv.Data, iv.Length), out);
+            iterCount, PBE_ID_IV, iv.Data, iv.Length,
+            CC_SHA1_BLOCK_BYTES, CC_SHA1_DIGEST_LENGTH), out);
     }
 
 	SecAsn1Item ourPtext = {0, NULL};
@@ -457,6 +459,7 @@ out:
 
 static int p12VerifyMac(pkcs12_context * context, const NSS_P12_DecodedPFX *pfx)
 {
+    uint8_t *hmacKey = NULL;
 	NSS_P12_MacData *macData = pfx->macData;
 	require(macData, out);
 	NSS_P7_DigestInfo *digestInfo  = &macData->mac;
@@ -464,40 +467,67 @@ static int p12VerifyMac(pkcs12_context * context, const NSS_P12_DecodedPFX *pfx)
 	SecAsn1Item *algOid = &digestInfo->digestAlgorithm.algorithm;
     require(algOid, out);
 
-    /* has to be OID_OIW_SHA1 */
+    /* supported algorithms: SHA1, SHA224, SHA256, SHA384, SHA512  */
     DERItem algOidItem = { algOid->Data, algOid->Length };
-    require(algOidItem.length && DEROidCompare(&oidSha1, &algOidItem), out);
-	
-	uint32_t iterCount = 0;
-	require_noerr_quiet(p12DataToInt(&macData->iterations, &iterCount), out);
-	if (iterCount == 0) { /* optional, default 1 */
-		iterCount = 1;
-	}
+    unsigned int hashBlockSize = 0;
+    unsigned int hashLen = 0;
+    size_t hmacLen = 0;
+    CCHmacAlgorithm hmacAlg = 0;
+    if (DEROidCompare(&oidSha1, &algOidItem)) {
+        hashLen = CC_SHA1_DIGEST_LENGTH;
+        hashBlockSize = CC_SHA1_BLOCK_BYTES;
+        hmacAlg = kCCHmacAlgSHA1;
+    } else if (DEROidCompare(&oidSha256, &algOidItem)) {
+        hashLen = CC_SHA256_DIGEST_LENGTH;
+        hashBlockSize = CC_SHA256_BLOCK_BYTES;
+        hmacAlg = kCCHmacAlgSHA256;
+    } else if (DEROidCompare(&oidSha384, &algOidItem)) {
+        hashLen = CC_SHA384_DIGEST_LENGTH;
+        hashBlockSize = CC_SHA384_BLOCK_BYTES;
+        hmacAlg = kCCHmacAlgSHA384;
+    } else if (DEROidCompare(&oidSha512, &algOidItem)) {
+        hashLen = CC_SHA512_DIGEST_LENGTH;
+        hashBlockSize = CC_SHA512_BLOCK_BYTES;
+        hmacAlg = kCCHmacAlgSHA512;
+    } else if (DEROidCompare(&oidSha224, &algOidItem)) {
+        hashLen = CC_SHA224_DIGEST_LENGTH;
+        hashBlockSize = CC_SHA224_BLOCK_BYTES;
+        hmacAlg = kCCHmacAlgSHA224;
+    }
+    hmacLen = hashLen;
+    require(algOidItem.length && hmacLen, out);
 
-	/*
-	 * In classic fashion, the PKCS12 spec now says:
-	 *
-	 *      When password integrity mode is used to secure a PFX PDU, 
-	 *      an SHA-1 HMAC is computed on the BER-encoding of the contents 
-	 *      of the content field of the authSafe field in the PFX PDU.
-	 *
-	 * So here we go.
-	 */
-	uint8_t hmac_key[CC_SHA1_DIGEST_LENGTH];
-	require_noerr_quiet(p12_pbe_gen(context->passphrase, 
-        macData->macSalt.Data, macData->macSalt.Length,
-        iterCount, PBE_ID_MAC, hmac_key, sizeof(hmac_key)), out);
+    uint32_t iterCount = 0;
+    require_noerr_quiet(p12DataToInt(&macData->iterations, &iterCount), out);
+    if (iterCount == 0) { /* optional, default 1 */
+        iterCount = 1;
+    }
 
-	/* prealloc the mac data */
-	SecAsn1Item verifyMac;
-	alloc_item(context, &verifyMac, CC_SHA1_DIGEST_LENGTH);
-	SecAsn1Item *ptext = pfx->authSafe.content.data;
-	CCHmac(kCCHmacAlgSHA1, hmac_key, CC_SHA1_DIGEST_LENGTH, 
-        ptext->Data, ptext->Length, verifyMac.Data);
-	require_quiet(nssCompareSecAsn1Items(&verifyMac, &digestInfo->digest), out);
-	
-	return 0;
+    /*
+     * from RFC 7292 Appendix A:
+     * When password integrity mode is used to secure a PFX PDU, an HMAC
+     * with SHA-1, SHA-224, SHA-256, SHA-384, SHA-512, SHA-512/224, or
+     * SHA-512/256 is computed on the BER-encoding of the contents of the
+     * content field of the authSafe field in the PFX PDU (see Section 5.1).
+     *
+     * So here we go.
+     */
+    hmacKey = (uint8_t *)malloc(hmacLen);
+    require_noerr_quiet(p12_pbe_gen(context->passphrase,
+                                    macData->macSalt.Data, macData->macSalt.Length,
+                                    iterCount, PBE_ID_MAC, hmacKey, hmacLen,
+                                    hashBlockSize, hashLen), out);
+    /* prealloc the mac data */
+    SecAsn1Item verifyMac;
+    alloc_item(context, &verifyMac, hmacLen);
+    SecAsn1Item *ptext = pfx->authSafe.content.data;
+    CCHmac(hmacAlg, hmacKey, hmacLen, ptext->Data, ptext->Length, verifyMac.Data);
+    require_quiet(nssCompareSecAsn1Items(&verifyMac, &digestInfo->digest), out);
+
+    free(hmacKey);
+    return 0;
 out:
+    free(hmacKey);
     return -1;
 }
 

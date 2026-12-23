@@ -40,6 +40,7 @@
 
 #if !TARGET_OS_OSX
 const CFStringRef kSecImportExportPassphrase = CFSTR("passphrase");
+const CFStringRef kSecImportToMemoryOnly = CFSTR("memory");
 const CFStringRef kSecImportItemLabel = CFSTR("label");
 const CFStringRef kSecImportItemKeyID = CFSTR("keyid");
 const CFStringRef kSecImportItemTrust = CFSTR("trust");
@@ -74,6 +75,7 @@ static void collect_certs(const void *key, const void *value, void *context)
 
 typedef struct {
     CFMutableArrayRef identities;
+    CFMutableArrayRef unreferenced_certs;
     CFArrayRef certs;
     p12_error *status;
 } build_trust_chains_context;
@@ -150,6 +152,30 @@ out:
 }
 
 #if TARGET_OS_OSX
+static void build_unreferenced_certs(const void *value, void *context) {
+    bool found = false;
+    SecCertificateRef cert = (SecCertificateRef)value;
+    build_trust_chains_context *a_build_trust_chains_context = (build_trust_chains_context*)context;
+    CFMutableArrayRef identities = a_build_trust_chains_context->identities;
+    CFIndex count = CFArrayGetCount(identities);
+    for (CFIndex idx = 0; idx < count; idx++) {
+        CFDictionaryRef dict = (CFDictionaryRef)CFArrayGetValueAtIndex(identities, idx);
+        CFArrayRef chain = (CFArrayRef)CFDictionaryGetValue(dict, kSecImportItemCertChain);
+        if (chain) {
+            CFRange range = { 0, CFArrayGetCount(chain) };
+            if (CFArrayContainsValue(chain, range, cert)) {
+                found = true;
+                break;
+            }
+        }
+    }
+    if (!found) {
+        CFArrayAppendValue(a_build_trust_chains_context->unreferenced_certs, cert);
+    }
+}
+#endif
+
+#if TARGET_OS_OSX
 OSStatus SecPKCS12Import_ios(CFDataRef pkcs12_data, CFDictionaryRef options, CFArrayRef *items)
 #else
 OSStatus SecPKCS12Import(CFDataRef pkcs12_data, CFDictionaryRef options, CFArrayRef *items)
@@ -157,28 +183,52 @@ OSStatus SecPKCS12Import(CFDataRef pkcs12_data, CFDictionaryRef options, CFArray
 {
     pkcs12_context context = {};
     SecAsn1CoderCreate(&context.coder);
-    if (options)
+    if (options) {
         context.passphrase = CFDictionaryGetValue(options, kSecImportExportPassphrase);
+        CFRetainSafe(context.passphrase);
+    }
+    if (!context.passphrase) {
+        // Note that this changes a null passphrase into an empty passphrase, which are not
+        // the same thing for key derivation purposes (the former is zero bytes of data,
+        // while the latter is 2 null bytes.) Since key derivation must have some passphrase,
+        // we will choose whether to handle 0-length as null data in p12_pbe_gen().
+        context.passphrase = CFStringCreateWithCString(NULL, "", kCFStringEncodingUTF8);
+    }
     context.items = CFDictionaryCreateMutable(kCFAllocatorDefault, 
         0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
     p12_error status = p12decode(&context, pkcs12_data);
     if (!status) {
         CFMutableArrayRef certs = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+        CFMutableArrayRef unreferenced_certs = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
         collect_certs_context a_collect_certs_context = { certs, &status };
         CFDictionaryApplyFunction(context.items, collect_certs, &a_collect_certs_context);
 
         if (!status) {
             CFMutableArrayRef identities = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
-            build_trust_chains_context a_build_trust_chains_context = { identities, certs, &status };
+            build_trust_chains_context a_build_trust_chains_context = { identities, unreferenced_certs, certs, &status };
             CFDictionaryApplyFunction(context.items, build_trust_chains, &a_build_trust_chains_context);
-            CFReleaseSafe(certs);
-
+#if TARGET_OS_OSX
+            /* unreferenced certs without an associated private key need to be returned separately */
+            CFRange range = { 0, CFArrayGetCount(a_build_trust_chains_context.certs) };
+            CFArrayApplyFunction((CFArrayRef)certs, range, build_unreferenced_certs, &a_build_trust_chains_context);
+            if (CFArrayGetCount(a_build_trust_chains_context.unreferenced_certs) > 0) {
+                CFMutableDictionaryRef certs_dict = CFDictionaryCreateMutable(kCFAllocatorDefault,
+                    0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+                CFDictionarySetValue(certs_dict, kSecImportItemCertChain, a_build_trust_chains_context.unreferenced_certs);
+                CFArrayAppendValue(identities, certs_dict);
+                CFReleaseSafe(certs_dict);
+            }
+#else
             /* ignoring certs that weren't picked up as part of the certchain for found keys */
+#endif
             *items = identities;
         }
+        CFReleaseSafe(unreferenced_certs);
+        CFReleaseSafe(certs);
     }
 
     CFReleaseSafe(context.items);
+    CFReleaseSafe(context.passphrase);
     SecAsn1CoderRelease(context.coder);
     
     switch (status) {
