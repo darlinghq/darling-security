@@ -27,7 +27,6 @@ target_include_directories(ucspNotify_xtrace_mig PRIVATE
 )
 
 file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/mig")
-create_symlink("ucspClient.cpp" "${CMAKE_CURRENT_BINARY_DIR}/mig/ucspClientC.c")
 
 # we don't need to make these depend on their targets because they will alreday be generated
 # for the targets that need them
@@ -41,7 +40,7 @@ add_custom_command(
 	DEPENDS
 		${CMAKE_CURRENT_BINARY_DIR}/mig/ucspClient.cpp
 	COMMAND
-		true
+		${CMAKE_COMMAND} -E create_symlink ucspClient.cpp ${CMAKE_CURRENT_BINARY_DIR}/mig/ucspClientC.c
 	COMMENT "Generating MIG symlinks for libsecurityd libraries"
 )
 
