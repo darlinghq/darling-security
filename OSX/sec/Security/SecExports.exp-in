@@ -1573,6 +1573,7 @@ _kSecImportItemIdentity
 _kSecImportItemKeyID
 _kSecImportItemLabel
 _kSecImportItemTrust
+_kSecImportToMemoryOnly
 _kSecUseItemList
 _kSecUseTombstones
 _kSecUseSystemKeychain
