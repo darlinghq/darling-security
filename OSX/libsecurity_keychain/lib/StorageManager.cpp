@@ -1194,6 +1194,8 @@ StorageManager::getSearchList(SecPreferencesDomain domain, KeychainList &keychai
 
 void StorageManager::forceUserSearchListReread()
 {
+	StLock<Mutex>_(mMutex);
+
 	mSavedList.forceUserSearchListReread();
 }
 
