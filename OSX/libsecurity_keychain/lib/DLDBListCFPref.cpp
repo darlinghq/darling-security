@@ -86,7 +86,7 @@ void PasswordDBLookup::lookupInfoOnUID (uid_t uid)
     if (!mValid || uid != mCurrent || currentTime - mTime >= kPasswordCacheExpire)
     {
         struct passwd* pw = getpwuid(uid);
-		if (pw == NULL)
+		if (pw == NULL || pw->pw_dir == NULL || pw->pw_name == NULL)
 		{
 			UnixError::throwMe (EPERM);
 		}
