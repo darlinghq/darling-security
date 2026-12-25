@@ -2519,8 +2519,11 @@ static void restrictKeychainFile(const string &path)
 // who sets a password on the login keychain keeps it locked; it then has to
 // be unlocked explicitly (for example with "security unlock-keychain").
 //
-// Nothing is done for root, setuid/setgid processes, sandboxed applications,
-// processes in the system preference domain, or without an absolute HOME.
+// A sandboxed application does it too: on macOS it finds the login keychain
+// that the login window has set up, and here it may well be the first to ask.
+//
+// Nothing is done for root, setuid/setgid processes, processes in the system
+// preference domain, or without an absolute HOME.
 // Existing keychain files are never replaced or moved, except an empty
 // (zero-length) login.keychain-db, which can only be left behind by a process
 // that died while creating it and holds no data.
@@ -2546,7 +2549,7 @@ StorageManager::sessionLoginOnFirstUse()
 		return;
 
 	try {
-		if (defaultPreferenceDomain() != kSecPreferencesDomainUser || isAppSandboxed())
+		if (defaultPreferenceDomain() != kSecPreferencesDomainUser)
 			return;
 
 		struct passwd *pw = getpwuid(uid);
