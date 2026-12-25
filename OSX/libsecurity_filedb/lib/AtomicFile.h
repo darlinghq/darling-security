@@ -109,6 +109,9 @@ public:
 	// Return the length of the file.
 	off_t length() const { return mLength; }
 
+	// Whether the file opened by both is the same file, not written in between.
+	bool sameFile(const AtomicBufferedFile &other) const;
+
 private:
 	void loadBuffer();
 	void unloadBuffer();
@@ -125,6 +128,11 @@ private:
 
 	// Length of file in bytes.
 	off_t mLength;
+
+	// Which file was opened and when it was last written.
+	dev_t mDevice;
+	ino_t mInode;
+	struct timespec mModified;
 };
 
 
