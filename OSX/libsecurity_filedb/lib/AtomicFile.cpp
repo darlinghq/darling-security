@@ -383,7 +383,10 @@ AtomicBufferedFile::AtomicBufferedFile(const std::string &inPath, bool isLocal) 
 	mPath(inPath),
 	mFileRef(-1),
 	mBuffer(NULL),
-	mLength(0)
+	mLength(0),
+	mDevice(0),
+	mInode(0),
+	mModified()
 {
 }
 
@@ -438,6 +441,9 @@ AtomicBufferedFile::open()
 	if (result == 0)
 	{
 		mLength = st.st_size;
+		mDevice = st.st_dev;
+		mInode = st.st_ino;
+		mModified = st.st_mtimespec;
 	}
 	else
 	{
@@ -539,6 +545,13 @@ AtomicBufferedFile::read(off_t inOffset, off_t inLength, off_t &outLength)
 	outLength = maxEnd - inOffset;
 	
 	return mBuffer + inOffset;
+}
+
+bool
+AtomicBufferedFile::sameFile(const AtomicBufferedFile &other) const
+{
+	return mDevice == other.mDevice && mInode == other.mInode && mLength == other.mLength
+		&& mModified.tv_sec == other.mModified.tv_sec && mModified.tv_nsec == other.mModified.tv_nsec;
 }
 
 void

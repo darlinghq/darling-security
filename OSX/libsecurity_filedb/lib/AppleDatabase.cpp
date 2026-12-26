@@ -1431,9 +1431,12 @@ DbModifier::getDbVersion(bool force)
             ReadSection aVersionSection(ptr, (size_t)bytesRead);
             uint32 aVersionId = aVersionSection[0];
 
-            /* If the version stamp hasn't changed the old mDbVersion is still
-               current. */
-            if (aVersionId == mDbVersion->getVersionId())
+            /* The old mDbVersion is still current if neither the version stamp
+               nor the file has changed. Another file may have taken its place
+               (rename over it), and a new database's stamps start over, so the
+               stamp alone does not tell them apart. */
+            if (aVersionId == mDbVersion->getVersionId()
+                && atomicBufferedFile->sameFile(*mDbVersion->mBufferedFile))
                 return mDbVersion;
         }
 
