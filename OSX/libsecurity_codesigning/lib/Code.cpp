@@ -228,7 +228,11 @@ void SecCode::checkValidity(SecCSFlags flags)
 	}
 
 	// check that static and dynamic views are consistent
-	if (this->cdHash() && !CFEqual(this->cdHash(), myDisk->cdHash()))
+	// Without a dynamic identity the guest was not signed when it started, whatever its status says;
+	// signed code that is at its path now is not the code it runs.
+	if (!this->cdHash())
+		MacOSError::throwMe(errSecCSGuestInvalid);
+	if (!CFEqual(this->cdHash(), myDisk->cdHash()))
 		MacOSError::throwMe(errSecCSStaticCodeChanged);
 
 	// check host/guest constraints
