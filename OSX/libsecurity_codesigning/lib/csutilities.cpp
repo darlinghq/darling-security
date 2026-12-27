@@ -337,7 +337,23 @@ bool isOnRootFilesystem(const char *path)
 		secerror("Unable to check if path is on rootfs: %d, %s", errno, path);
 		return false;
 	}
-	return ((sfb.f_flags & MNT_ROOTFS) == MNT_ROOTFS);
+	if ((sfb.f_flags & MNT_ROOTFS) != MNT_ROOTFS) {
+		return false;
+	}
+
+	// Being the root volume protects nothing by itself: the system only detects changes to the files if the volume is sealed.
+	struct attrlist request = { .bitmapcount = ATTR_BIT_MAP_COUNT, .volattr = ATTR_VOL_INFO | ATTR_VOL_CAPABILITIES };
+	struct {
+		uint32_t length;
+		vol_capabilities_attr_t capabilities;
+	} __attribute__((aligned(4), packed)) reply = {};
+
+	rc = getattrlist(sfb.f_mntonname, &request, &reply, sizeof(reply), 0);
+	if (rc != 0) {
+		secerror("Unable to check if rootfs is sealed: %d, %s", errno, sfb.f_mntonname);
+		return false;
+	}
+	return (reply.capabilities.capabilities[VOL_CAPABILITIES_FORMAT] & reply.capabilities.valid[VOL_CAPABILITIES_FORMAT] & VOL_CAP_FMT_SEALED) != 0;
 }
 
 bool pathExists(const char *path)
