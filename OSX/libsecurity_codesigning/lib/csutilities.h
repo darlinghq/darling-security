@@ -225,7 +225,7 @@ private:
 	Dispatch::Semaphore *mResourceSemaphore;
 };
 
-// Check if the path is on the root filesystem, protected by the OS.
+// Check if the path is on the root filesystem and that is sealed, so that its files are protected by the OS.
 bool isOnRootFilesystem(const char *path);
 
 // Check if a path exists.
