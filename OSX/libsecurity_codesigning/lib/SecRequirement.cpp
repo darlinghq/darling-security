@@ -184,7 +184,7 @@ OSStatus SecRequirementEvaluate(SecRequirementRef requirementRef,
 
 	SecCSDigestAlgorithm checksumAlgorithm = kSecCodeSignatureNoHash;
 	if (context) {
-		CFRef<CFNumberRef> num = (CFNumberRef)CFDictionaryGetValue(context, kSecRequirementKeyChecksumAlgorithm);
+		CFNumberRef num = (CFNumberRef)CFDictionaryGetValue(context, kSecRequirementKeyChecksumAlgorithm);	// not retained
 		if (num) {
 			checksumAlgorithm = (SecCSDigestAlgorithm)cfNumber<uint32_t>(num);
 		}
