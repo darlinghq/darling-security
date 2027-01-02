@@ -113,13 +113,24 @@ CFDataRef Xar::createPackageChecksum()
 		return NULL;
 	}
 
-	// Extract the signed data from the xar, which is actually just the checksum
-	// we use as an identifying hash.
+	// What is signed is the checksum of the table of contents, which we use as an identifying hash.
+	// The one the xar names has to be the one of the table of contents that was opened.
 	uint8_t *data = NULL;
-	uint32_t length;
+	uint32_t length = 0;
 	if (xar_signature_copy_signed_data(sig, &data, &length, NULL, NULL, NULL) != 0) {
 		secerror("Unable to extract package hash for package: %s", mPath.c_str());
 		return NULL;
+	}
+
+	size_t tocLength = 0;
+	void *toc = xar_get_toc_checksum(mXar, &tocLength);
+	bool same = toc && tocLength == length && memcmp(toc, data, length) == 0;
+	free(toc);
+	if (!same) {
+		secerror("The signed hash is not the one of the package: %s", mPath.c_str());
+		free(data);
+		// Not NULL: without a checksum nobody asks whether the package was revoked
+		MacOSError::throwMe(errSecCSSignatureFailed);
 	}
 
 	// xar_signature_copy_signed_data returns malloc'd data that can be used without copying
