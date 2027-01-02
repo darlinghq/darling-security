@@ -667,6 +667,14 @@ void PolicyEngine::evaluateInstall(CFURLRef path, SecAssessmentFlags flags, CFDi
 				continue;	// the loop
 			}
 
+			// Everything so far was about the certificates in the package, which anybody can copy. They only count
+			// if the signature is theirs.
+			if (allow && !xar.signatureIsValid()) {
+				cfadd(result, "{%O=#F}", kSecAssessmentAssessmentVerdict);
+				addAuthority(flags, result, "no usable signature");
+				return;
+			}
+
 			if (SYSPOLICY_ASSESS_OUTCOME_ACCEPT_ENABLED() || SYSPOLICY_ASSESS_OUTCOME_DENY_ENABLED()) {
 				if (allow)
 					SYSPOLICY_ASSESS_OUTCOME_ACCEPT(cfString(path).c_str(), type, label, NULL);

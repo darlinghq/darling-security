@@ -50,6 +50,9 @@ public:
 	
 	operator bool() const { return mXar != 0; }
 	bool isSigned() const { return mSigClassic != 0 || mSigCMS != 0; }
+	// Whether the key of the first certificate of copyCertChain() made the signature, and made it over this archive's
+	// table of contents. That has the checksums of the files; the files themselves are not read.
+	bool signatureIsValid();
 
 	void registerStapledNotarization();
 	CFDataRef createPackageChecksum();
@@ -57,6 +60,11 @@ public:
 	SecCSDigestAlgorithm checksumDigestAlgorithm();
 
 private:
+	CFDataRef copyTOCChecksum();
+	CFDataRef copySignature(xar_signature_t sig);
+	bool classicSignatureIsValid(CFDataRef checksum, SecCertificateRef leaf);
+	bool cmsSignatureIsValid(CFDataRef checksum, SecCertificateRef leaf);
+
 	xar_t mXar;
 	xar_signature_t mSigClassic;
 	xar_signature_t mSigCMS;

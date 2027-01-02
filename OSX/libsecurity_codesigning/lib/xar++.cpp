@@ -28,6 +28,8 @@
 #include "notarization.h"
 #include <security_utilities/cfutilities.h>
 #include <Security/Security.h>
+#include <Security/CMSDecoder.h>
+#include <CommonCrypto/CommonDigest.h>
 
 
 namespace Security {
@@ -92,6 +94,101 @@ CFArrayRef Xar::copyCertChain()
 	else if (mSigClassic)
 		return copyCertChainFromSignature(mSigClassic);
 	return NULL;
+}
+
+// The checksum computed when the archive was opened, not the copy in the archive
+CFDataRef Xar::copyTOCChecksum()
+{
+	size_t length = 0;
+	void *checksum = xar_get_toc_checksum(mXar, &length);
+
+	return checksum ? makeCFDataMalloc(checksum, length) : NULL;
+}
+
+CFDataRef Xar::copySignature(xar_signature_t sig)
+{
+	uint8_t *data = NULL;
+	uint32_t length = 0;
+
+	if (xar_signature_copy_signed_data(sig, NULL, NULL, &data, &length, NULL) != 0)
+		return NULL;
+	return makeCFDataMalloc(data, length);
+}
+
+// A PKCS #1 signature of the checksum
+bool Xar::classicSignatureIsValid(CFDataRef checksum, SecCertificateRef leaf)
+{
+	SecKeyAlgorithm algorithm;
+
+	switch (CFDataGetLength(checksum)) {
+		case CC_SHA1_DIGEST_LENGTH:
+			algorithm = kSecKeyAlgorithmRSASignatureDigestPKCS1v15SHA1;
+			break;
+		case CC_SHA256_DIGEST_LENGTH:
+			algorithm = kSecKeyAlgorithmRSASignatureDigestPKCS1v15SHA256;
+			break;
+		default:
+			return false;
+	}
+
+	CFRef<CFDataRef> signature = copySignature(mSigClassic);
+	CFRef<SecKeyRef> key = SecCertificateCopyKey(leaf);
+	return signature && key && SecKeyVerifySignature(key, algorithm, checksum, signature, NULL);
+}
+
+// The room for a CMS signature is usually larger than the signature. Its length is in the first bytes (X.690, 8.1.3).
+static size_t cmsLength(const uint8_t *der, size_t size)
+{
+	if (size < 2 || der[1] == 0x80)
+		return size;		// no definite length
+
+	size_t header = 2, length = der[1];
+	if (length & 0x80) {
+		size_t count = length & 0x7f;
+		if (count > 4 || count > size - 2)
+			return size;
+		length = 0;
+		for (size_t n = 0; n < count; n++)
+			length = length << 8 | der[2 + n];
+		header += count;
+	}
+	return length <= size - header ? header + length : size;
+}
+
+// A detached CMS signature (RFC 5652) whose content is the checksum
+bool Xar::cmsSignatureIsValid(CFDataRef checksum, SecCertificateRef leaf)
+{
+	CFRef<CFDataRef> signature = copySignature(mSigCMS);
+	CFRef<CMSDecoderRef> decoder;
+	CFRef<SecPolicyRef> policy = SecPolicyCreateBasicX509();
+	CFRef<SecCertificateRef> signer;
+	CMSSignerStatus status = kCMSSignerUnsigned;
+	size_t signers = 0;
+
+	if (!signature || CMSDecoderCreate(&decoder.aref()) != errSecSuccess)
+		return false;
+	const UInt8 *bytes = CFDataGetBytePtr(signature);
+	// The caller evaluates the certificates. They are the ones in the table of contents, so the signer has to be their first.
+	return CMSDecoderUpdateMessage(decoder, bytes, cmsLength(bytes, CFDataGetLength(signature))) == errSecSuccess
+		&& CMSDecoderSetDetachedContent(decoder, checksum) == errSecSuccess
+		&& CMSDecoderFinalizeMessage(decoder) == errSecSuccess
+		&& CMSDecoderGetNumSigners(decoder, &signers) == errSecSuccess && signers > 0
+		&& CMSDecoderCopySignerStatus(decoder, 0, policy, false, &status, NULL, NULL) == errSecSuccess
+		&& status == kCMSSignerValid
+		&& CMSDecoderCopySignerCert(decoder, 0, &signer.aref()) == errSecSuccess
+		&& signer && CFEqual(signer, leaf);
+}
+
+bool Xar::signatureIsValid()
+{
+	CFRef<CFArrayRef> certs = copyCertChain();
+	CFRef<CFDataRef> checksum = copyTOCChecksum();
+
+	if (!certs || CFArrayGetCount(certs) == 0 || !checksum)
+		return false;
+	SecCertificateRef leaf = SecCertificateRef(CFArrayGetValueAtIndex(certs, 0));
+	// The same choice as in copyCertChain()
+	return mSigCMS ? cmsSignatureIsValid(checksum, leaf) : classicSignatureIsValid(checksum, leaf);
 }
 
 void Xar::registerStapledNotarization()
